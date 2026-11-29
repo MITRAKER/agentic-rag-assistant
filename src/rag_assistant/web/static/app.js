@@ -221,12 +221,18 @@ function checkBadge(check, complete) {
 }
 
 function metaLine(data) {
-  const parts = [data.model === "extractive" ? "Answered offline (extractive)" : `Answered by ${data.model}`];
+  const parts = [whoAnswered(data.model)];
   if (data.tokens.input || data.tokens.output) {
     parts.push(`${data.tokens.input.toLocaleString()} tokens in, ${data.tokens.output.toLocaleString()} out`);
   }
   if (data.pieces.length) parts.push(`${Math.round(data.coverage * 100)}% of the answer cited`);
   return parts.join(" · ");
+}
+
+/** Who wrote the answer. Only "nothing matched" has no model: then no model was asked. */
+function whoAnswered(model) {
+  if (!model) return "No model was asked: nothing in your documents matched";
+  return model === "extractive" ? "Answered offline (extractive)" : `Answered by ${model}`;
 }
 
 function showError(reply, message) {
@@ -243,6 +249,7 @@ async function ask(text, useAgent) {
   const reply = el("article", { class: "reply" },
     el("div", { class: "working" },
       el("span", { class: "label", text: useAgent ? "The agent is working" : "Searching your documents" }),
+      el("span", { class: "dots", "aria-hidden": "true" }), // moving dots, not read aloud
       live));
   chat.append(reply);
   scrollDown();
@@ -294,6 +301,7 @@ async function loadInfo() {
     if (info.chunks === 0) statusLine.textContent += " · nothing ingested yet: run rag ingest <folder>";
     question.maxLength = info.max_question_chars;
     if (!info.agent) {
+      agentBox.checked = false; // ticked before this answer came, it would ask for the agent every time
       agentBox.disabled = true;
       agentLabel.classList.add("disabled");
       agentLabel.title = "The agent needs Claude: set RAG_LLM=claude and ANTHROPIC_API_KEY.";
@@ -308,11 +316,14 @@ form.addEventListener("submit", (event) => {
   const text = question.value.trim();
   if (!text || send.disabled) return;
   question.value = "";
-  ask(text, agentBox.checked);
+  ask(text, agentBox.checked && !agentBox.disabled);
 });
 
+// Enter sends, unless it's the Enter that confirms a word typed with an input method
+// (Japanese, Chinese, Korean...). Safari ends the composition before that keydown, so
+// isComposing is already false there; its keyCode is still 229.
 question.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
     form.requestSubmit();
   }
