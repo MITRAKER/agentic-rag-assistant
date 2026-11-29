@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Knowledge Assistant</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="/static/favicon.svg" alt="" width="28" height="28">
+      <div>
+        <h1>Knowledge Assistant</h1>
+        <p id="status" class="status">Connecting…</p>
+      </div>
+    </div>
+  </header>
+
+  <main id="chat" class="chat" aria-live="polite">
+    <section class="welcome" id="welcome">
+      <h2>Ask your documents</h2>
+      <p>
+        Every answer cites the passages it relies on. Select a number such as
+        <span class="cite-sample">1</span> to see the exact quote. Turn on
+        <strong>Agent</strong> to let Claude choose where to look (your documents,
+        the web or PyPI) and check its own answer, and watch each step as it works.
+      </p>
+      <p class="examples-title">Try a question about the sample documents:</p>
+      <div class="examples" id="examples">
+        <button type="button" class="example">How does Qdrant find similar vectors quickly?</button>
+        <button type="button" class="example">Why does a RAG system split documents into chunks?</button>
+        <button type="button" class="example">What makes an AI agent different from a pipeline?</button>
+      </div>
+    </section>
+  </main>
+
+  <form id="ask" class="ask" novalidate>
+    <label for="question" class="visually-hidden">Your question</label>
+    <textarea id="question" name="question" rows="2" maxlength="2000"
+              placeholder="Ask a question about your documents…" autocomplete="off"></textarea>
+    <div class="controls">
+      <label class="toggle" id="agent-label">
+        <input type="checkbox" id="agent" name="agent">
+        <span>Agent</span>
+      </label>
+      <button type="submit" id="send">Ask</button>
+    </div>
+    <p class="hint" id="hint">Enter sends · Shift+Enter starts a new line</p>
+  </form>
+</body>
+</html>

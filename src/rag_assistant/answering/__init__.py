@@ -9,6 +9,7 @@ from rag_assistant.answering.types import (
     Segment,
     Source,
     Step,
+    StepLog,
 )
 
 __all__ = (
@@ -20,6 +21,7 @@ __all__ = (
     "Segment",
     "Source",
     "Step",
+    "StepLog",
     "answer_question",
     "get_answerer",
 )

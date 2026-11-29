@@ -39,3 +39,18 @@ def test_tests_do_not_read_a_developers_env_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert Settings().top_k == 5  # conftest.py turns automatic .env loading off
     assert Settings(_env_file=env_file).top_k == 42  # reading .env itself still works
+
+
+def test_allowed_hosts_are_a_comma_separated_list():
+    settings = Settings(web_allowed_hosts=" assistant.lan, localhost ,,")
+    assert settings.allowed_hosts == ["assistant.lan", "localhost"]
+    assert Settings().allowed_hosts == ["localhost", "127.0.0.1"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("web_allowed_hosts", " , "), ("web_max_active", 0), ("web_timeout", 1.0)],
+)
+def test_web_settings_are_checked(field, value):
+    with pytest.raises(ValidationError):
+        Settings(**{field: value})

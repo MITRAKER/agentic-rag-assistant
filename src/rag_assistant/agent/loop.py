@@ -44,7 +44,15 @@ from rag_assistant.answering.claude import (
     mark_refused,
     request_error_detail,
 )
-from rag_assistant.answering.types import Answer, CheckResult, Citation, Segment, Source, Step
+from rag_assistant.answering.types import (
+    Answer,
+    CheckResult,
+    Citation,
+    Segment,
+    Source,
+    Step,
+    StepLog,
+)
 
 if TYPE_CHECKING:
     from anthropic import Anthropic
@@ -158,7 +166,7 @@ class _Run:
     """One question's state, shared by its tools and all its attempts."""
 
     evidence: Evidence = field(default_factory=Evidence)
-    steps: list[Step] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=StepLog)
     input_tokens: int = 0  # cached tokens included: everything the model read
     output_tokens: int = 0
     last_model: str | None = None  # the model that wrote the latest reply
@@ -192,8 +200,9 @@ class ClaudeAgent:
         self.checker = checker
         self.transport = transport
 
-    def answer(self, question: str) -> Answer:
-        run = _Run()
+    def answer(self, question: str, on_step: Callable[[Step], None] | None = None) -> Answer:
+        """Answer `question`. `on_step` hears about each step as it happens (see StepLog)."""
+        run = _Run(steps=StepLog(on_step))
         budget = ToolBudget(self.config.tool_budget)
         thread = self._start_thread(run, budget)
         thread.append({"role": "user", "content": question})

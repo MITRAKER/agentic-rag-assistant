@@ -4,6 +4,7 @@ rag ingest data/sample          # load, chunk, embed and store documents
 rag search "what is RAG?"       # search and rerank, prints the best chunks
 rag ask "what is RAG?"          # answer with citations
 rag ask --agent "what is RAG?"  # let Claude choose its sources and check its answer
+rag serve                       # the web chat, on http://localhost:8000
 rag stats                       # how many chunks are stored
 """
 
@@ -122,22 +123,15 @@ def ask(
     import anthropic  # imported here, not at the top: it takes most of a second to load
     import httpx2
 
-    from rag_assistant.answering.claude import MissingCredentialsError
+    from rag_assistant.answering.claude import MissingCredentialsError, explain_failure
 
     settings = _load_settings()
     if agent and settings.llm != "claude":
         _fail("The agent needs Claude: set RAG_LLM=claude and ANTHROPIC_API_KEY.")
     try:
         answer = _answer(settings, question, top_k, agent)
-    except MissingCredentialsError as e:
-        _fail(str(e))
-    except anthropic.AnthropicError as e:
-        _fail(_explain_api_error(e, settings.llm_model))
-    except httpx2.RequestError as e:  # the SDK passes on a stream that breaks off as it is
-        _fail(
-            f"The connection to the Anthropic API broke off before the answer finished "
-            f"({type(e).__name__}). Try again in a moment."
-        )
+    except (MissingCredentialsError, anthropic.AnthropicError, httpx2.RequestError) as e:
+        _fail(explain_failure(e, settings.llm_model) or str(e))
 
     _print_answer(answer, verbose)
 
@@ -154,43 +148,6 @@ def _answer(settings: Settings, question: str, top_k: int | None, agent: bool) -
     answerer = get_answerer(settings)
     with _open_retriever(settings, top_k) as retriever:
         return answer_question(question, retriever, answerer)
-
-
-def _explain_api_error(error: Exception, model: str) -> str:
-    """A short, actionable message for an error raised by the Anthropic SDK."""
-    import anthropic
-
-    from rag_assistant.answering.claude import api_error_detail
-
-    # Most specific first, because the first matching class wins: for example,
-    # APITimeoutError is a kind of APIConnectionError.
-    messages: list[tuple[type[Exception], str]] = [
-        (anthropic.AuthenticationError, "Anthropic rejected the API key. Check ANTHROPIC_API_KEY."),
-        (
-            anthropic.PermissionDeniedError,
-            "This API key can't use the model '{model}' (permission denied).",
-        ),
-        (anthropic.NotFoundError, "Model '{model}' was not found. Check RAG_LLM_MODEL."),
-        (
-            anthropic.RateLimitError,
-            "Rate limited by the Anthropic API. Wait a moment and try again.",
-        ),
-        (
-            anthropic.APITimeoutError,
-            "The Anthropic API took too long to answer. Try again in a moment.",
-        ),
-        (
-            anthropic.APIConnectionError,
-            "Couldn't reach the Anthropic API. Check your internet connection.",
-        ),
-        (anthropic.CredentialsError, "Couldn't load your Anthropic credentials: {error}"),
-    ]
-    for kind, message in messages:
-        if isinstance(error, kind):
-            return message.format(model=model, error=error)
-    if isinstance(error, anthropic.APIStatusError):
-        return f"Anthropic API error: {api_error_detail(error)}"
-    return f"Anthropic SDK error: {error}"
 
 
 def _fail(message: str) -> NoReturn:
@@ -275,6 +232,32 @@ def _print_quotes(answer: Answer, idx: int) -> None:
     )
     for q in dict.fromkeys(quotes):  # unique, keeps order
         typer.echo(textwrap.indent(textwrap.fill(f'"{q}"', 88), "    "))
+
+
+@app.command()
+def serve(
+    host: str = typer.Option(
+        "127.0.0.1", help="Address to listen on. 0.0.0.0 accepts other machines (Docker needs it)."
+    ),
+    port: int = typer.Option(8000, min=1, max=65535, help="Port to listen on"),
+) -> None:
+    """Start the web chat at http://HOST:PORT. Needs: pip install "rag-assistant[web]"."""
+    try:
+        import uvicorn
+
+        from rag_assistant.web import create_app, open_assistant
+    except ImportError:
+        _fail('The web chat needs the "web" extra: pip install "rag-assistant[web]"')
+    from rag_assistant.answering.claude import MissingCredentialsError
+
+    settings = _load_settings()
+    try:
+        with open_assistant(settings) as assistant:
+            shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
+            typer.echo(f"The web chat is at http://{shown}:{port} (Ctrl+C stops it).")
+            uvicorn.run(create_app(assistant, settings), host=host, port=port)
+    except (MissingCredentialsError, EmbeddingModelError, RerankerModelError) as e:
+        _fail(str(e))
 
 
 @app.command()

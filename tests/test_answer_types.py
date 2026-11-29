@@ -1,6 +1,6 @@
 import pytest
 
-from rag_assistant.answering import Answer, Citation, Segment, Source
+from rag_assistant.answering import Answer, Citation, Segment, Source, Step, StepLog
 from rag_assistant.vectorstore import SearchHit
 
 
@@ -69,3 +69,21 @@ def test_complete_means_a_finished_answer_with_text(stop_reason, refused, words,
 )
 def test_truncated_means_the_reply_stopped_mid_way(stop_reason, truncated):
     assert Answer("q", [Segment("Half")], [], stop_reason=stop_reason).truncated is truncated
+
+
+def test_a_step_log_reports_each_step_as_it_is_added():
+    heard = []
+    log = StepLog(heard.append)
+    log.append(Step("search_documents", "HNSW", "5 passage(s)"))
+    log.append(Step("self_check", "claude-haiku-5-5", "supported"))
+    assert (
+        heard
+        == log
+        == [
+            Step("search_documents", "HNSW", "5 passage(s)"),
+            Step("self_check", "claude-haiku-5-5", "supported"),
+        ]
+    )
+    quiet = StepLog()
+    quiet.append(Step("web_search", "q", "no result"))
+    assert len(quiet) == 1

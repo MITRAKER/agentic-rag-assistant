@@ -6,6 +6,7 @@ API in step 4 and the evaluation in step 5 don't care which answerer ran.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
@@ -67,6 +68,24 @@ class Step:
     tool: str  # "search_documents", "web_search", "self_check", ...
     input: str  # the query, URL or package name it was given
     outcome: str  # what came back, e.g. "5 passages" or "error: ..."
+
+
+class StepLog(list[Step]):
+    """The agent's steps, in order, which also tells `on_step` about each one as it's added.
+
+    The web chat passes an `on_step` that streams each step to the browser, so you
+    watch the agent work instead of waiting for its answer. A web search's outcome is
+    filled in after its step is added, so a live view should show the tool and input.
+    """
+
+    def __init__(self, on_step: Callable[[Step], None] | None = None) -> None:
+        super().__init__()
+        self._on_step = on_step
+
+    def append(self, step: Step) -> None:
+        super().append(step)
+        if self._on_step is not None:
+            self._on_step(step)
 
 
 @dataclass

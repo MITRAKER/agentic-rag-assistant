@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 from rag_assistant.answering.types import Answer, Answerer, Segment, Source
 
 if TYPE_CHECKING:
+    from anthropic import Anthropic
+
     from rag_assistant.config import Settings
 
 NO_RESULTS = (
@@ -28,7 +30,8 @@ def answer_question(
     return answerer.answer(question, sources)
 
 
-def get_answerer(settings: Settings) -> Answerer:
+def get_answerer(settings: Settings, client: Anthropic | None = None) -> Answerer:
+    """The answerer the settings describe. The web chat passes the `client` it made earlier."""
     if settings.llm == "extractive":
         from rag_assistant.answering.extractive import ExtractiveAnswerer
 
@@ -37,7 +40,7 @@ def get_answerer(settings: Settings) -> Answerer:
     from rag_assistant.answering.claude import ClaudeAnswerer, client_from_settings
 
     return ClaudeAnswerer(
-        client_from_settings(settings),
+        client or client_from_settings(settings),
         model=settings.llm_model,
         effort=settings.llm_effort,
         max_tokens=settings.llm_max_tokens,
