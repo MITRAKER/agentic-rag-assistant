@@ -2,7 +2,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python
 
-.PHONY: help install lint format typecheck power-of-ten test security check build clean
+.PHONY: help install lint format typecheck power-of-ten test security check build serve docker clean
 
 help:  ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-13s %s\n", $$1, $$2}'
@@ -37,6 +37,12 @@ check:  ## Run every check that CI runs (except the package build)
 
 build:  ## Build the wheel and source distribution into dist/
 	$(PYTHON) -m build
+
+serve:  ## Start the web chat on http://localhost:8000
+	rag serve
+
+docker:  ## Build the image, then start the web chat and a Qdrant server in Docker
+	docker compose up --build --wait
 
 clean:  ## Delete build output and tool caches
 	rm -rf dist build .coverage coverage.xml htmlcov .pytest_cache .ruff_cache .mypy_cache

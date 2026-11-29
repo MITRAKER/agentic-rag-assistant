@@ -136,12 +136,54 @@ jobs:
           path: dist/
           retention-days: 14
 
+  docker:
+    name: Build and smoke-test the Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Lint the Dockerfile (hadolint)
+        # Pinned by digest. To update, change both: the digest of a tag is printed by
+        # `docker buildx imagetools inspect hadolint/hadolint:<tag>`.
+        run: docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
+      - name: Check the compose file
+        run: docker compose config --quiet
+      - name: Build the image and start it next to a Qdrant server, offline
+        run: |
+          # compose.yaml reads the settings from .env: no API key and no model download.
+          printf 'RAG_LLM=extractive\nRAG_EMBEDDER=hashing\n' > .env
+          docker compose up --build --detach --wait --wait-timeout 300
+      - name: Ingest the sample documents and ask a question
+        run: |
+          docker compose run --rm app rag ingest /data/sample
+          curl --fail --silent --show-error http://localhost:8000/healthz
+          curl --fail --silent --show-error --no-buffer http://localhost:8000/api/ask \
+            -H "Content-Type: application/json" \
+            -d '{"question": "How does Qdrant find similar vectors quickly?"}' | tee "$RUNNER_TEMP/answer.txt"
+          grep -q "^event: answer" "$RUNNER_TEMP/answer.txt"
+          grep -q "HNSW" "$RUNNER_TEMP/answer.txt"
+      - name: Check the container runs as an ordinary user on a read-only filesystem
+        run: |
+          test "$(docker compose exec -T app id -u)" = 10001
+          if docker compose exec -T app touch /home/rag/probe; then
+            echo "::error::The container's filesystem should be read-only."
+            exit 1
+          fi
+      - name: Show the logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop and delete the containers and their volumes
+        if: always()
+        run: docker compose down --volumes
+
   # One stable check name to require in branch protection, however the jobs
   # above change (for example when a Python version is added to the matrix).
   ci-passed:
     name: CI passed
     if: always()
-    needs: [quality, test, security, build]
+    needs: [quality, test, security, build, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -1,0 +1,65 @@
+# The web chat and a Qdrant server, each in its own container. LEARNING.md
+# (step 4) explains each part.
+#
+#   cp .env.example .env                  # once; then add your ANTHROPIC_API_KEY to .env
+#   docker compose up --build --wait      # build, start, and wait until both are healthy
+#   docker compose run --rm app rag ingest /data/sample    # add documents from ./data
+#   # then open http://localhost:8000
+#   docker compose down                   # stop; the documents and models stay in volumes
+#
+# Needs Docker Compose 2.24 or newer.
+
+name: rag-assistant
+
+services:
+  qdrant:
+    # Pinned by digest as well as tag, like the Dockerfile's base image. The
+    # "unprivileged" variant runs as an ordinary user instead of root.
+    image: qdrant/qdrant:v1.20.2-unprivileged@sha256:f60765106f26981dabc593d88fe4d0c8138893442c7c59d62257390891b65277
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"  # Qdrant reports usage to telemetry.qdrant.io unless told not to
+    volumes:
+      - qdrant-storage:/qdrant/storage
+    # No published ports: only the app talks to Qdrant, over the network compose
+    # creates for this project. Nothing outside it can reach the database.
+    healthcheck:
+      # The image has no curl or wget, so bash sends the HTTP request itself.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '^HTTP/1.[01] 200' <&3"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  app:
+    build: .
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    # Every setting in .env (see .env.example) reaches the app, API key included.
+    # Without a .env file, each setting has its default.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      RAG_QDRANT_URL: http://qdrant:6333  # the Qdrant service above, by its name on that network
+    ports:
+      # 127.0.0.1: only this computer can open the chat. Change it to share the
+      # chat on your network, and add the name people will use to
+      # RAG_WEB_ALLOWED_HOSTS.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - models:/home/rag/models  # the embedding and reranking models, downloaded once
+      - ./data:/data:ro  # documents to ingest, read-only inside the container
+    # Least privilege: the files the image installed can't be changed, the
+    # process has no Linux capabilities, and it can't gain new privileges.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  qdrant-storage:
+  models:

@@ -22,21 +22,27 @@ concurrency:
 
 jobs:
   analyze:
-    name: Analyze (Python)
+    name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       security-events: write  # upload the results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Python package, the chat page's JavaScript, and the workflows in
+        # .github/workflows (for example, untrusted input reaching a shell command).
+        language: [python, javascript-typescript, actions]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: github/codeql-action/init@v4
         with:
-          languages: python
-          build-mode: none  # Python is analysed from source; nothing to compile
+          languages: ${{ matrix.language }}
+          build-mode: none  # all three are analysed from source; nothing to compile
           queries: security-and-quality
       - uses: github/codeql-action/analyze@v4
         with:
-          category: "/language:python"
+          category: "/language:${{ matrix.language }}"
