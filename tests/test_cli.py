@@ -360,7 +360,11 @@ def test_serve_runs_the_web_chat_on_the_stored_documents(offline_env, fake_uvico
     ("host", "shown"),
     [
         ("0.0.0.0", "http://localhost:8000"),  # noqa: S104
+        ("::", "http://localhost:8000"),
+        ("::1", "http://localhost:8000"),
         ("10.0.0.5", "http://10.0.0.5:8000"),
+        ("fd00::5", "http://[fd00::5]:8000"),
+        ("myserver.lan", "http://myserver.lan:8000"),
     ],
 )
 def test_serve_shows_where_to_open_the_chat(offline_env, fake_uvicorn, host, shown):

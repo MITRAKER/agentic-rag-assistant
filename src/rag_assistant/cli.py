@@ -10,6 +10,7 @@ rag stats                       # how many chunks are stored
 
 from __future__ import annotations
 
+import ipaddress
 import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -29,6 +30,17 @@ if TYPE_CHECKING:
     from pydantic_core import ErrorDetails
 
 app = typer.Typer(help="Agentic RAG knowledge assistant", no_args_is_help=True)
+
+
+def _host_for_browser(host: str) -> str:
+    """HOST as it goes in an address to open in a browser on this machine."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:  # a name, such as localhost or myserver.lan
+        return host
+    if address.is_unspecified or address.is_loopback:  # 0.0.0.0 and :: include this machine
+        return "localhost"
+    return f"[{host}]" if isinstance(address, ipaddress.IPv6Address) else host  # [::5]:8000
 
 
 def _load_settings() -> Settings:
@@ -255,7 +267,7 @@ def serve(
     settings = _load_settings()
     try:
         with open_assistant(settings) as assistant:
-            shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
+            shown = _host_for_browser(host)
             typer.echo(f"The web chat is at http://{shown}:{port} (Ctrl+C stops it).")
             uvicorn.run(create_app(assistant, settings), host=host, port=port)
     except (MissingCredentialsError, EmbeddingModelError, RerankerModelError) as e:
