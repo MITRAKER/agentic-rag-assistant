@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +47,7 @@ from rag_assistant.answering.claude import (
 )
 from rag_assistant.answering.types import (
     Answer,
+    AnswerStoppedError,
     CheckResult,
     Citation,
     Segment,
@@ -171,6 +173,12 @@ class _Run:
     output_tokens: int = 0
     last_model: str | None = None  # the model that wrote the latest reply
     web_steps: dict[str, Step] = field(default_factory=dict)  # web calls awaiting a result
+    should_stop: Callable[[], bool] | None = None  # asked before each request (see answer())
+
+    def raise_if_stopped(self) -> None:
+        """Raise AnswerStoppedError when `should_stop` says no one is waiting any more."""
+        if self.should_stop is not None and self.should_stop():
+            raise AnswerStoppedError("Stopped: no one is waiting for this answer any more.")
 
     def record(self, message: BetaMessage, requested_model: str) -> None:
         usage = message.usage
@@ -200,9 +208,20 @@ class ClaudeAgent:
         self.checker = checker
         self.transport = transport
 
-    def answer(self, question: str, on_step: Callable[[Step], None] | None = None) -> Answer:
-        """Answer `question`. `on_step` hears about each step as it happens (see StepLog)."""
-        run = _Run(steps=StepLog(on_step))
+    def answer(
+        self,
+        question: str,
+        on_step: Callable[[Step], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> Answer:
+        """Answer `question`. `on_step` hears about each step as it happens (see StepLog).
+
+        `should_stop` is asked before each request to the API: the first of an attempt,
+        each one after a reply, and the self-check's. Once it returns True, the agent
+        raises AnswerStoppedError instead of spending more on an answer no one will read.
+        The web chat passes one that turns True when the page stops waiting.
+        """
+        run = _Run(steps=StepLog(on_step=on_step), should_stop=should_stop)
         budget = ToolBudget(self.config.tool_budget)
         thread = self._start_thread(run, budget)
         thread.append({"role": "user", "content": question})
@@ -210,6 +229,7 @@ class ClaudeAgent:
         for attempt in range(self.config.retries + 1):
             if self.checker is None:
                 break
+            run.raise_if_stopped()
             answer.check = self.checker.check(answer)
             run.steps.append(Step("self_check", self.checker.model, answer.check.verdict))
             if answer.check.passed or attempt == self.config.retries:
@@ -257,15 +277,20 @@ class ClaudeAgent:
         )
 
     def _attempt(self, thread: BetaMessageThread[Any], run: _Run, question: str) -> Answer:
+        run.raise_if_stopped()
         # Streaming keeps long replies safe from idle-connection timeouts (see step 2).
         runner = thread.tool_runner(max_iterations=self.config.max_turns, stream=True)
         turn: list[BetaMessage] = []  # the replies that make up the latest turn
-        for stream in runner:  # one item per model reply; tools run in between
-            reply = stream.get_final_message()
-            run.record(reply, self.config.model)
-            # The API can pause a long turn (pause_turn); the next reply continues it.
-            paused = bool(turn) and turn[-1].stop_reason == "pause_turn"
-            turn = [*turn, reply] if paused else [reply]
+        with closing(runner):  # if we stop in the middle, the runner ends its request too
+            for stream in runner:  # one item per model reply; tools run in between
+                reply = stream.get_final_message()
+                run.record(reply, self.config.model)
+                # Checked here, inside our own code, not inside a tool: the tool runner
+                # catches what a tool raises and sends it to the model as an error result.
+                run.raise_if_stopped()
+                # The API can pause a long turn (pause_turn); the next reply continues it.
+                paused = bool(turn) and turn[-1].stop_reason == "pause_turn"
+                turn = [*turn, reply] if paused else [reply]
         if not turn:  # pragma: no cover - max_turns >= 1 always gives one reply
             raise RuntimeError("The agent's loop ended without a reply from the model.")
         return build_answer(turn, question, run, self.config.model)

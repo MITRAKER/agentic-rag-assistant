@@ -56,13 +56,24 @@ class Assistant:
         with self._lock:
             return self.store.count()
 
-    def ask(self, question: str, use_agent: bool, on_step: Callable[[Step], None]) -> Answer:
-        """Answer `question`. The agent tells `on_step` about each step as it takes it."""
+    def ask(
+        self,
+        question: str,
+        use_agent: bool,
+        on_step: Callable[[Step], None],
+        should_stop: Callable[[], bool] | None = None,
+    ) -> Answer:
+        """Answer `question`. The agent tells `on_step` about each step as it takes it.
+
+        The agent also asks `should_stop` before each request to the API, and stops
+        (AnswerStoppedError) once it says so. Without the agent, a question is one
+        search and at most one request, so it runs to the end.
+        """
         if not use_agent:
             return answer_question(question, self.search, self.answerer)
         if self.agent is None:
             raise AgentUnavailableError(AGENT_NEEDS_CLAUDE)
-        return self.agent.answer(question, on_step=on_step)
+        return self.agent.answer(question, on_step=on_step, should_stop=should_stop)
 
 
 @contextmanager

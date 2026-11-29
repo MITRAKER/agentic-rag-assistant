@@ -4,6 +4,7 @@ from rag_assistant.answering.pipeline import NO_RESULTS, answer_question, get_an
 from rag_assistant.answering.types import (
     Answer,
     Answerer,
+    AnswerStoppedError,
     CheckResult,
     Citation,
     Segment,
@@ -15,6 +16,7 @@ from rag_assistant.answering.types import (
 __all__ = (
     "NO_RESULTS",
     "Answer",
+    "AnswerStoppedError",
     "Answerer",
     "CheckResult",
     "Citation",

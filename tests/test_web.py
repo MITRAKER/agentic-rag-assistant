@@ -12,7 +12,15 @@ from fastapi.testclient import TestClient
 
 from fakes import ScriptedAPI, search_citation, sse_reply, text, tool_call
 from rag_assistant.agent import AgentConfig, ClaudeAgent, SelfChecker
-from rag_assistant.answering import Answer, CheckResult, Citation, Segment, Source, Step
+from rag_assistant.answering import (
+    Answer,
+    AnswerStoppedError,
+    CheckResult,
+    Citation,
+    Segment,
+    Source,
+    Step,
+)
 from rag_assistant.answering.claude import MissingCredentialsError
 from rag_assistant.answering.extractive import ExtractiveAnswerer
 from rag_assistant.config import Settings
@@ -20,7 +28,7 @@ from rag_assistant.ingestion import ingest_path
 from rag_assistant.retrieval import LexicalReranker, Retriever
 from rag_assistant.web import Assistant, create_app, open_assistant
 from rag_assistant.web import stream as stream_module
-from rag_assistant.web.app import MAX_QUESTION_CHARS
+from rag_assistant.web.app import MAX_BODY_BYTES, MAX_QUESTION_CHARS
 from rag_assistant.web.assistant import AgentUnavailableError
 from rag_assistant.web.stream import AnswerStream
 from rag_assistant.web.views import answer_json, is_web_link, notes, source_json
@@ -75,6 +83,37 @@ def test_the_page_and_its_files_are_served_with_security_headers(assistant):
         assert "content-security-policy" in response.headers
 
 
+class BrokenAssistant:
+    """Fails where nothing expects it to, so the server answers with HTTP 500."""
+
+    model = "extractive"
+    agent = None
+
+    def chunks(self) -> int:
+        raise RuntimeError("the database went away")
+
+
+def test_every_response_has_the_security_headers_error_pages_too(assistant):
+    client = client_for(assistant)
+    refused = [
+        client.get("/", headers={"host": "attacker.example"}),  # 400 from the host check
+        client.get("/no-such-page"),  # 404
+        client.post("/api/ask", json={"question": ""}),  # 422
+        client.post("/api/ask", content=b"x" * (MAX_BODY_BYTES + 1)),  # 413
+        TestClient(
+            create_app(BrokenAssistant(), OFFLINE),  # type: ignore[arg-type]
+            base_url="http://localhost",
+            raise_server_exceptions=False,
+        ).get("/api/info"),  # 500
+    ]
+    assert [r.status_code for r in refused] == [400, 404, 422, 413, 500]
+    for response in refused:
+        assert "default-src 'none'" in response.headers["content-security-policy"]
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["referrer-policy"] == "no-referrer"
+
+
 def test_the_page_builds_answers_without_innerhtml():
     script = (Path(__file__).parent.parent / "src/rag_assistant/web/static/app.js").read_text()
     assert "innerHTML" not in script.replace("never innerHTML", "")
@@ -99,8 +138,12 @@ def test_only_the_allowed_host_names_are_answered(assistant):
     client = client_for(assistant)
     assert client.get("/api/info", headers={"host": "attacker.example"}).status_code == 400
     assert client.get("/api/info", headers={"host": "127.0.0.1:8000"}).status_code == 200
-    lan = Settings(llm="extractive", web_allowed_hosts="assistant.lan, localhost")
-    assert client_for(assistant, lan).get("/healthz", headers={"host": "assistant.lan"}).is_success
+    lan = Settings(llm="extractive", web_allowed_hosts="assistant.lan")
+    shared = client_for(assistant, lan)
+    assert shared.get("/healthz", headers={"host": "assistant.lan"}).is_success
+    # Docker's health check asks this way, so it must work when the chat is shared.
+    assert shared.get("/healthz", headers={"host": "127.0.0.1:8000"}).is_success
+    assert shared.get("/healthz", headers={"host": "attacker.example"}).status_code == 400
 
 
 # ---- asking ----------------------------------------------------------------------------
@@ -139,12 +182,49 @@ def test_ask_streams_the_answer_with_numbered_sources_and_quotes(assistant):
     ],
 )
 def test_bad_questions_are_refused(assistant, body):
-    assert client_for(assistant).post("/api/ask", json=body).status_code == 422
+    response = client_for(assistant).post("/api/ask", json=body)
+    assert response.status_code == 422
+    for problem in response.json()["detail"]:
+        assert set(problem) == {"loc", "msg"}  # what is wrong, not a copy of what was sent
+
+
+def test_a_refused_question_is_not_sent_back():
+    """FastAPI's own 422 copies the input; that echoed a big question, and failed with 500
+    on text it couldn't encode, such as a lone surrogate."""
+    client = TestClient(
+        create_app(SlowAssistant(), OFFLINE),  # type: ignore[arg-type]
+        base_url="http://localhost",
+        raise_server_exceptions=False,
+    )
+    too_long = client.post("/api/ask", json={"question": "Qdrant? " * 1000})
+    assert too_long.status_code == 422
+    assert "Qdrant?" not in too_long.text
+    for body in (b'{"question": "Qdrant \\ud800"}', b'{"question": "Qdrant", "\\ud800": 1}'):
+        odd = client.post("/api/ask", content=body, headers={"content-type": "application/json"})
+        assert odd.status_code == 422, body
 
 
 def test_a_question_at_the_limit_is_fine(assistant):
     body = {"question": "Qdrant " * (MAX_QUESTION_CHARS // 7)}
     assert client_for(assistant).post("/api/ask", json=body).status_code == 200
+
+
+def test_a_body_too_big_is_refused_before_it_is_read(assistant):
+    """Any page can send a huge text/plain body: it's refused unread, not read and then 415."""
+    client = client_for(assistant)
+    huge = client.post(
+        "/api/ask", content=b"x" * 20_000_000, headers={"content-type": "text/plain"}
+    )
+    assert huge.status_code == 413
+    chunked = client.post(  # no Content-Length: counted as it arrives
+        "/api/ask",
+        content=iter([b"x" * MAX_BODY_BYTES, b"x"]),
+        headers={"content-type": "application/json"},
+    )
+    assert chunked.status_code == 413
+    biggest_question = {"question": "\u00e9" * MAX_QUESTION_CHARS}  # 6 bytes a character
+    assert len(json.dumps(biggest_question)) < MAX_BODY_BYTES
+    assert client.post("/api/ask", json=biggest_question).status_code == 200
 
 
 def test_only_json_from_this_page_is_accepted(assistant):
@@ -159,6 +239,8 @@ def test_only_json_from_this_page_is_accepted(assistant):
     assert "another site" in other_site.json()["detail"]
     sandboxed = client.post("/api/ask", json=QUESTION, headers={"origin": "null"})
     assert sandboxed.status_code == 403
+    for broken in ("http://[", "http://[::1", "http://a]b"):  # urlsplit raises on these
+        assert client.post("/api/ask", json=QUESTION, headers={"origin": broken}).status_code == 403
     this_page = client.post("/api/ask", json=QUESTION, headers={"origin": "http://localhost"})
     assert this_page.status_code == 200
 
@@ -222,7 +304,7 @@ class SlowAssistant:
     def chunks(self) -> int:
         return 0
 
-    def ask(self, question, use_agent, on_step):
+    def ask(self, question, use_agent, on_step, should_stop=None):
         on_step(Step("search_documents", question, "1 passage(s)"))
         self.go.wait(timeout=5)
         if self.error:
@@ -313,9 +395,11 @@ def stream_of(work, timeout=5.0, keepalive=5.0) -> tuple[AnswerStream, list[bool
 
 def test_an_idle_stream_sends_comments_then_gives_up_at_the_timeout():
     finish = threading.Event()
+    told_to_stop = []
 
-    def slow(on_step):
+    def slow(on_step, should_stop):
         finish.wait(timeout=5)
+        told_to_stop.append(should_stop())
         return Answer("q", [Segment("late")], [])
 
     stream, released = stream_of(slow, timeout=0.3, keepalive=0.05)
@@ -328,12 +412,94 @@ def test_an_idle_stream_sends_comments_then_gives_up_at_the_timeout():
     finish.set()
     stream._thread.join(timeout=5)
     assert released == [True]
+    assert told_to_stop == [True]
+
+
+def patient_work(log: list[int], steps: int = 100):
+    """Work that takes `steps` steps, 20 ms each, and stops when it's told to."""
+
+    def work(on_step, should_stop):
+        for n in range(steps):
+            if should_stop():
+                raise AnswerStoppedError
+            log.append(n)
+            on_step(Step("search_documents", f"query {n}", "1 passage(s)"))
+            time.sleep(0.02)
+        return Answer("q", [Segment("done")], [])
+
+    return work
+
+
+def test_work_no_one_waits_for_stops_at_its_next_step(caplog):
+    """After the deadline the work stops too, and gives its slot back, instead of running on."""
+    taken: list[int] = []
+    stream, released = stream_of(patient_work(taken), timeout=0.2, keepalive=0.05)
+    with caplog.at_level(logging.INFO, logger="rag_assistant.web.stream"):
+        assert "RAG_WEB_TIMEOUT" in events("".join(stream.events()))[-1][1]["message"]
+        at_the_deadline = len(taken)
+        stream._thread.join(timeout=5)
+    assert released == [True]
+    assert len(taken) <= at_the_deadline + 1  # at most the step it was taking
+    assert "no one was waiting" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]  # not a failure
+
+
+def test_work_stops_when_the_browser_leaves(monkeypatch):
+    """Closing the tab must stop the work, even when Starlette doesn't close events()."""
+    kept = []  # holds each events() generator, as a reference cycle can in a real server
+    events_of = AnswerStream.events
+
+    def kept_events(self):
+        kept.append(events_of(self))
+        return kept[-1]
+
+    monkeypatch.setattr(AnswerStream, "events", kept_events)
+    taken: list[int] = []
+    asked: list[str] = []
+
+    def ask(question, use_agent, on_step, should_stop):
+        asked.append(question)
+        if len(asked) > 1:  # the questions that check for a free slot are answered at once
+            return Answer(question, [Segment("Done.")], [])
+        return patient_work(taken)(on_step, should_stop)
+
+    patient = SlowAssistant()
+    patient.ask = ask  # type: ignore[method-assign]
+    client = client_for(patient, Settings(llm="extractive", web_max_active=1))
+    with client.stream("POST", "/api/ask", json=QUESTION) as response:
+        for line in response.iter_lines():
+            if line.startswith("event: step"):
+                break  # the browser reads one step, then the tab is closed
+    for _ in range(100):  # the slot comes back once the work has stopped
+        if client.post("/api/ask", json=QUESTION).status_code != 429:
+            break
+        time.sleep(0.02)
+    else:
+        pytest.fail("the work went on after the browser left")
+    assert len(taken) < 100
+
+
+def test_a_base_exception_in_the_work_is_reported_at_once(caplog):
+    """Not only Exception: SystemExit from a library must not leave the page waiting."""
+
+    def exits(on_step, should_stop):
+        raise SystemExit("a library called sys.exit()")
+
+    started = time.monotonic()
+    with caplog.at_level(logging.ERROR, logger="rag_assistant.web.stream"):
+        stream, released = stream_of(exits, timeout=5.0, keepalive=0.05)
+        found = events("".join(stream.events()))
+        stream._thread.join(timeout=5)
+    assert time.monotonic() - started < 2
+    assert found == [("error", {"message": "failed: a library called sys.exit()"})]
+    assert released == [True]
+    assert "Answering a question failed" in caplog.text
 
 
 def test_a_stream_has_a_bound_on_its_events(monkeypatch):
     monkeypatch.setattr(stream_module, "MAX_EVENTS", 3)
 
-    def chatty(on_step):
+    def chatty(on_step, should_stop):
         for n in range(5):
             on_step(Step("search_documents", f"query {n}", "1 passage(s)"))
         return Answer("q", [Segment("done")], [])

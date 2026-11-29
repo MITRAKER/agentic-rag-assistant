@@ -43,8 +43,14 @@ def test_tests_do_not_read_a_developers_env_file(tmp_path, monkeypatch):
 
 def test_allowed_hosts_are_a_comma_separated_list():
     settings = Settings(web_allowed_hosts=" assistant.lan, localhost ,,")
-    assert settings.allowed_hosts == ["assistant.lan", "localhost"]
+    assert settings.allowed_hosts == ["assistant.lan", "localhost", "127.0.0.1"]
     assert Settings().allowed_hosts == ["localhost", "127.0.0.1"]
+    # This machine's own names are always allowed: the Docker health check uses them.
+    assert Settings(web_allowed_hosts="assistant.lan").allowed_hosts == [
+        "assistant.lan",
+        "localhost",
+        "127.0.0.1",
+    ]
 
 
 @pytest.mark.parametrize(

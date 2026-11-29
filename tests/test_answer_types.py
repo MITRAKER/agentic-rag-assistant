@@ -1,3 +1,6 @@
+import copy
+import dataclasses
+
 import pytest
 
 from rag_assistant.answering import Answer, Citation, Segment, Source, Step, StepLog
@@ -73,7 +76,7 @@ def test_truncated_means_the_reply_stopped_mid_way(stop_reason, truncated):
 
 def test_a_step_log_reports_each_step_as_it_is_added():
     heard = []
-    log = StepLog(heard.append)
+    log = StepLog(on_step=heard.append)
     log.append(Step("search_documents", "HNSW", "5 passage(s)"))
     log.append(Step("self_check", "claude-haiku-5-5", "supported"))
     assert (
@@ -87,3 +90,22 @@ def test_a_step_log_reports_each_step_as_it_is_added():
     quiet = StepLog()
     quiet.append(Step("web_search", "q", "no result"))
     assert len(quiet) == 1
+
+
+def test_a_step_log_is_still_a_list_to_code_that_copies_one():
+    """dataclasses.asdict rebuilds a list as type(steps)(items); copies mustn't replay steps."""
+    heard = []
+    log = StepLog(on_step=heard.append)
+    log.append(Step("search_documents", "HNSW", "5 passage(s)"))
+    log.append(Step("self_check", "claude-haiku-5-5", "supported"))
+    answer = Answer("q", [Segment("text")], [], steps=log)
+
+    assert dataclasses.asdict(answer)["steps"] == [
+        {"tool": "search_documents", "input": "HNSW", "outcome": "5 passage(s)"},
+        {"tool": "self_check", "input": "claude-haiku-5-5", "outcome": "supported"},
+    ]
+    for copied in (copy.copy(log), copy.deepcopy(answer).steps):
+        assert copied == log
+        copied.append(Step("web_search", "q", "no result"))  # a copy reports nothing
+    assert len(heard) == 2
+    assert StepLog([Step("a", "b", "c")]) == [Step("a", "b", "c")]
