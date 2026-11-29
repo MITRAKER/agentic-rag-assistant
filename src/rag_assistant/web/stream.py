@@ -87,9 +87,9 @@ class AnswerStream:
             answer = self._work(lambda step: self._events.put(("step", step)), self._stop.is_set)
         except AnswerStoppedError:  # it stopped because no one is reading: no one to tell
             logger.info("Stopped answering a question that no one was waiting for any more.")
-        except BaseException as error:  # the worker must report back, whatever went wrong
-            # BaseException, not Exception: a library that calls sys.exit() raises SystemExit,
-            # which a thread drops without a word. Nothing above this frame would handle it.
+        except (Exception, SystemExit) as error:  # the worker must report back, whatever went wrong
+            # SystemExit too: a library that calls sys.exit() raises it, and a thread drops it
+            # without a word. (KeyboardInterrupt only ever reaches the main thread.)
             logger.exception("Answering a question failed")
             self._events.put(("error", error))
         else:

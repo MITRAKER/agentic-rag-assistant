@@ -479,7 +479,7 @@ def test_work_stops_when_the_browser_leaves(monkeypatch):
     assert len(taken) < 100
 
 
-def test_a_base_exception_in_the_work_is_reported_at_once(caplog):
+def test_system_exit_in_the_work_is_reported_at_once(caplog):
     """Not only Exception: SystemExit from a library must not leave the page waiting."""
 
     def exits(on_step, should_stop):
