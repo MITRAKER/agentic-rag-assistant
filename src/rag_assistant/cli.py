@@ -241,7 +241,9 @@ def serve(
     ),
     port: int = typer.Option(8000, min=1, max=65535, help="Port to listen on"),
 ) -> None:
-    """Start the web chat at http://HOST:PORT. Needs: pip install "rag-assistant[web]"."""
+    """Start the web chat at http://HOST:PORT. It needs the optional "web" extra."""
+    # The help screen reads square brackets as formatting, so the install command
+    # is in the message below, shown when the extra is missing, and in the README.
     try:
         import uvicorn
 

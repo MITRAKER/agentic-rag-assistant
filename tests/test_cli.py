@@ -377,6 +377,12 @@ def test_serve_without_the_web_extra_says_how_to_install_it(offline_env, monkeyp
     assert 'pip install "rag-assistant[web]"' in result.output
 
 
+def test_serve_help_names_the_web_extra():
+    result = runner.invoke(app, ["serve", "--help"])
+    assert result.exit_code == 0
+    assert 'the optional "web" extra' in " ".join(result.output.split())
+
+
 def test_serve_without_an_api_key_explains_what_to_do(offline_env, monkeypatch, fake_uvicorn):
     monkeypatch.setenv("RAG_LLM", "claude")
     result = runner.invoke(app, ["serve"])
