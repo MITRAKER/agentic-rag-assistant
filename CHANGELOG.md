@@ -6,10 +6,37 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
-Step 3 of [LEARNING.md](LEARNING.md): the agentic layer.
+Steps 3 and 4 of [LEARNING.md](LEARNING.md): the agentic layer, then a web
+chat and Docker.
 
 ### Added
 
+- A web chat (`rag serve`, then open http://localhost:8000). It streams each
+  answer as server-sent events: the agent's steps as it takes them, then the
+  answer with numbered sources. Selecting a citation shows the exact quote and
+  highlights its source. The page is plain HTML, CSS and JavaScript with no
+  build step, in light and dark themes. It needs the optional `web` extra:
+  `pip install "rag-assistant[web]"`.
+- Defences for a server that every web page you open can reach: it answers
+  only the host names in `RAG_WEB_ALLOWED_HOSTS` (against DNS rebinding),
+  takes questions only as JSON from its own page (against cross-site
+  requests), and sends a strict Content-Security-Policy; the page shows
+  every text as text, never as HTML. At most `RAG_WEB_MAX_ACTIVE` questions
+  run at once (the next one gets HTTP 429), and each gets `RAG_WEB_TIMEOUT`
+  seconds.
+- A Docker image (`Dockerfile`): built in two stages, installed from
+  wheels only, run as an ordinary user, with a health check. `compose.yaml`
+  runs it next to a Qdrant server: `docker compose up --build --wait`. The
+  chat is published on 127.0.0.1 only, Qdrant isn't published at all, and
+  the app runs with a read-only filesystem and no Linux capabilities.
+  `make serve` and `make docker` start the chat locally or in Docker.
+- CI builds the image and tests it offline on every pull request: hadolint,
+  the stack started with compose, the sample documents ingested, a question
+  asked over HTTP. Dependabot now also updates the Docker images, and CodeQL
+  also scans the page's JavaScript and the workflows.
+- `ClaudeAgent.answer()` takes an `on_step` callback that hears about each
+  step as the agent takes it (`StepLog`), and `get_answerer()` can reuse a
+  client.
 - An agent (`rag ask --agent`). Claude chooses where to look for each
   question, in a loop with hard limits: the user's documents
   (`search_documents`), live package data from the PyPI JSON API
@@ -51,6 +78,12 @@ Step 3 of [LEARNING.md](LEARNING.md): the agentic layer.
 
 ### Fixed
 
+- Privacy: onnxruntime, which runs the local models, has usage telemetry on
+  by default (version 1.32 at least): importing it writes a device ID under
+  `~/.cache/Microsoft`, and the library can send usage events to Microsoft.
+  Every `rag` command imported it, through qdrant-client, even `rag --help`.
+  The package now sets `ORT_DISABLE_TELEMETRY=1` unless you've set it
+  yourself, and `compose.yaml` turns off the Qdrant server's telemetry.
 - An answer cut off because the model's context window filled up
   (`model_context_window_exceeded`) is reported as cut off, with a hint of
   its own. It used to be shown as if it were complete.

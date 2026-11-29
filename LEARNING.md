@@ -10,8 +10,8 @@ This file grows with the project. Each step explains **what** was built,
 | 2 | Answering questions with citations | ✅ done |
 | ⚙️ | [Engineering standards](#engineering-standards): CI/CD, NASA/JPL rules, security | ✅ done |
 | 3 | [The agentic layer](#step-3-the-agentic-layer): routing, reranking, self-checking | ✅ done |
-| 4 | Chat UI and Docker | ⏳ next |
-| 5 | Evaluation and a resume-ready README | ⏳ |
+| 4 | [A chat page and Docker](#step-4-a-chat-page-and-docker): streaming, web security, containers | ✅ done |
+| 5 | Evaluation and a resume-ready README | ⏳ next |
 
 ---
 
@@ -499,7 +499,7 @@ in steps 1 and 2, and every later step follows it from the first line.
 | `.github/workflows/ci.yml` | **CI**: lint, types, rules, tests, security scans and a package build on every pull request |
 | `.github/workflows/codeql.yml` | CodeQL code scanning on every pull request and every week |
 | `.github/workflows/release.yml` | **CD**: publishes a GitHub release when a version tag is pushed |
-| `.github/dependabot.yml` | Weekly pull requests that update the dependencies and the actions |
+| `.github/dependabot.yml` | Weekly pull requests that update the dependencies, the actions and (since step 4) the Docker images |
 | `.pre-commit-config.yaml` | The same checks on your machine, before every commit |
 | `tools/power_of_ten.py` | Checks the NASA/JPL rules that no standard tool covers |
 | `tools/release_notes.py` | Pulls one version's notes out of CHANGELOG.md for its release |
@@ -608,11 +608,13 @@ The life of a change in this repository:
 your machine   git commit ──► pre-commit: hygiene, ruff, mypy, Power of Ten (seconds)
                git push, then open a pull request
 GitHub         CI workflow:
-                 quality: every pre-commit hook on every file ─┐
-                 tests on Python 3.11, 3.12, 3.13 and 3.14 ────┤
-                 security: Bandit and pip-audit ───────────────┼──► "CI passed"
-                 build: the wheel, plus an offline smoke test ─┘
-               CodeQL workflow: findings in the Security tab and on the pull request
+                 quality: every pre-commit hook on every file ──┐
+                 tests on Python 3.11, 3.12, 3.13 and 3.14 ─────┤
+                 security: Bandit and pip-audit ────────────────┤
+                 build: the wheel, plus an offline smoke test ──┼──► "CI passed"
+                 docker: the image, plus an offline smoke test ─┘   (since step 4)
+               CodeQL workflow (Python, JavaScript, the workflows themselves):
+                 findings in the Security tab and on the pull request
                review by the code owner, then squash-merge into main
 release        git tag v0.2.0 && git push origin v0.2.0
                Release workflow: tag matches __version__? ─► tests ─► build ─► GitHub release
@@ -1163,3 +1165,353 @@ which is step 5.
 Step 4 puts a chat interface on top, with the agent's steps visible as it
 works, and packages the assistant and Qdrant with Docker so it runs anywhere
 with one command.
+
+---
+
+## Step 4: A chat page and Docker
+
+**Goal:** use the assistant from a browser, watch the agent work instead of
+staring at a spinner, and start everything, the chat and a Qdrant server,
+with one command on any machine that has Docker.
+
+### What was built
+
+| File | Job |
+|------|-----|
+| `src/rag_assistant/web/app.py` | The web server: the page, `/api/info`, `POST /api/ask`, and the defences of concept 4 |
+| `src/rag_assistant/web/stream.py` | Runs a question on a worker thread and turns its steps and answer into server-sent events, within limits |
+| `src/rag_assistant/web/views.py` | Turns an `Answer` into the JSON the page draws: pieces of text with their citations and quotes, sources, steps, notes |
+| `src/rag_assistant/web/assistant.py` | What every question shares: the retriever, the answerer, the agent, and a lock around the embedded database and models |
+| `src/rag_assistant/web/static/` | The page: one HTML file, one script, one stylesheet. No framework and no build step |
+| `src/rag_assistant/answering/types.py` (`StepLog`) | A list of steps that reports each step as it's added, so the page can show it at once |
+| `Dockerfile`, `.dockerignore` | The image: built in two stages, runs as an ordinary user |
+| `compose.yaml` | The chat and a Qdrant server, started together |
+| `.github/workflows/ci.yml` (`docker` job) | Builds the image and checks that it works, offline, on every pull request |
+
+Try it:
+
+```bash
+rag ingest data/sample     # the embedded database opens in one program at a time:
+rag serve                  # ingest first, then serve. Open http://localhost:8000
+```
+
+Or with Docker, where Qdrant runs as a server and ingesting can happen while
+the chat runs:
+
+```bash
+cp .env.example .env                   # add your ANTHROPIC_API_KEY (or set RAG_LLM=extractive)
+docker compose up --build --wait
+docker compose run --rm app rag ingest /data/sample
+# then open http://localhost:8000
+```
+
+Ask a question with **Agent** switched on and watch the steps appear: "Searched
+your documents for …", "Looked up qdrant-client on PyPI", "Checked the answer
+against its sources". Then select a citation number in the answer: the exact
+passage it quotes appears under the answer, and its source lights up.
+
+### Concept 1: Streaming with server-sent events
+
+The agent can take a minute: a few searches, an answer, a check, maybe a
+revision. A request that answers only at the end leaves you with a spinner
+and no idea whether anything is happening. There are three common ways to
+show progress:
+
+| Way | How it works | Fit here |
+|-----|--------------|----------|
+| Polling | the page asks "anything new?" every second | simple, but slow to react and wasteful |
+| WebSocket | a two-way channel that stays open | more than we need: the page only listens |
+| **Server-sent events (SSE)** | one HTTP response that stays open, and the server writes events into it as they happen | exactly our case, and it's plain HTTP |
+
+An SSE stream is text. Each event is a name, a line of JSON and a blank line:
+
+```
+event: step
+data: {"tool": "search_documents", "input": "HNSW index", "outcome": "5 passage(s)"}
+
+: still working
+
+event: answer
+data: {"pieces": [...], "sources": [...], "steps": [...], "check": {...}, ...}
+```
+
+A line that starts with `:` is a comment. The server sends one after 15
+quiet seconds, so a proxy or browser doesn't close a connection that looks
+idle. This is also the format the Anthropic API streams its replies in, which
+is why `tests/fakes.py` already wrote it.
+
+The browser has a built-in reader for SSE, `EventSource`, but it can only
+send a GET request without a body. Our question goes in a POST body as JSON:
+a URL ends up in logs and browser history, and concept 4 needs JSON anyway. So
+the page reads the stream with `fetch()` and a twenty-line parser
+(`readEvents()` in `app.js`): decode the bytes as UTF-8, split at blank lines,
+read the `event:` and `data:` lines. Two response headers keep proxies out of
+the way: `Cache-Control: no-store`, and `X-Accel-Buffering: no`, which tells
+nginx not to hold the stream back until it ends.
+
+### Concept 2: A worker thread, a queue and a deadline
+
+The agent is ordinary synchronous code, and while it works, the server must
+keep answering other requests. So each question runs on a worker thread of
+its own. The worker puts what happens on a queue; the request reads the queue
+and turns each item into an event:
+
+```
+request thread                             worker thread
+  start the worker ────────────────────►   assistant.ask(question, on_step=...)
+  loop: wait for the next item  ◄─ queue ─    each step: ("step", step)
+        send it as an event                   at the end: ("answer", answer) or ("error", e)
+        nothing for 15 s? send ": still working"
+```
+
+How do steps reach the queue without changing the agent? The agent appends
+each step to a list, `run.steps.append(step)`, as it always did. That list is
+now a `StepLog`: a `list` whose `append` also calls `on_step`. The agent's code
+didn't change shape, and the CLI, which passes no `on_step`, behaves exactly as
+before.
+
+Power of Ten rule 2 applies to a web server too, so every wait has a bound:
+
+| Limit | Setting | What happens at the limit |
+|-------|---------|---------------------------|
+| Time for one question | `RAG_WEB_TIMEOUT` (600 s) | the page gets an error event saying it stopped waiting |
+| Events in one stream | `MAX_EVENTS` (1,000) | an error event; an agent's budgets keep real streams far below it |
+| Questions at the same time | `RAG_WEB_MAX_ACTIVE` (2) | the next request gets HTTP 429 with `Retry-After: 5` |
+| Length of a question | 2,000 characters | HTTP 422, and the text box won't take more |
+
+The concurrency limit is a `threading.BoundedSemaphore`, and **the worker
+gives its slot back when its work ends, not when the browser leaves**. Python
+can't stop a running thread from outside, so a question whose tab was closed
+still runs to the end, still calls the API and still uses the CPU. If closing
+the tab freed the slot, ten opened-and-closed tabs could start ten agents at
+once.
+
+One more thing about threads: the embedded Qdrant database and the ONNX models
+aren't documented as safe to use from several threads at once. `Assistant`
+puts every search and count behind one lock. Two questions still run at the
+same time: they take turns only for the moment a search takes, while the long
+part, the model writing its answer, runs in parallel.
+
+### Concept 3: The answer as data, drawn by the page
+
+The CLI prints `answer.render()`, a block of text with `[n]` markers. A page
+can do more with structure, so `answer_json()` sends the answer in pieces:
+
+```json
+{
+  "pieces": [
+    {
+      "text": "Qdrant uses HNSW, a layered graph index.",
+      "cites": [1],
+      "quotes": [{"n": 1, "text": "Qdrant uses HNSW, a layered graph that lets a search jump quickly towards the closest vectors."}]
+    }
+  ],
+  "sources": [{"n": 1, "label": "vector-databases.md", "title": "Vector Databases", "similarity": 0.39, "...": "..."}],
+  "steps": [{"tool": "search_documents", "input": "HNSW index", "outcome": "5 passage(s)"}],
+  "check": {"verdict": "supported", "passed": true, "unsupported_claims": [], "feedback": "..."}
+}
+```
+
+Each piece carries the exact passages behind *its own* claim, so selecting
+`1` after a sentence shows the words that sentence rests on, not every quote
+from source 1. Sources are numbered in the order they're first cited, as in
+the CLI. A test makes sure the pieces, put together, read exactly like
+`render()` (`test_the_pieces_read_like_the_cli_answer`), so the page and the
+terminal never disagree about what the answer says.
+
+### Concept 4: A server on localhost isn't private
+
+The most important lesson of this step: **every web page you open can send
+requests to `http://localhost:8000`.** Your browser runs code from any site
+you visit, and that code can reach your own machine. Three attacks matter
+here:
+
+| Attack | What the attacker does | Defence here |
+|--------|------------------------|--------------|
+| **Cross-site request forgery (CSRF)** | A page you visit posts a question to your local server. It can't read the answer, but it spends your API credits, and with the agent it decides what gets searched and fetched. | `/api/ask` accepts only `Content-Type: application/json`. A page may send another site a form or plain text without asking, but for JSON the browser first asks the server for permission (a CORS *preflight*), and ours never grants it. The `Origin` header must also match the server. |
+| **DNS rebinding** | A page on `evil.example` waits, then points its own domain at 127.0.0.1. Its requests now reach your server and count as the same origin, so it *can* read the answers. | The server answers only the host names in `RAG_WEB_ALLOWED_HOSTS`. The rebound page still sends `Host: evil.example`, and gets HTTP 400 (`TrustedHostMiddleware`). |
+| **Cross-site scripting (XSS)** | A document or web page contains `<img src=x onerror=...>`, and the answer quotes it. If the page inserted it as HTML, the attacker's script would run inside your chat. | The page sets only `textContent`, never `innerHTML` (a test reads `app.js` to make sure), makes links only of `http:` and `https:` addresses, and the Content-Security-Policy lets the browser run only the server's own script file. |
+
+Notice that XSS has two independent defences. Each would stop it alone; with
+both, a mistake in one is not a hole. That's **defence in depth**.
+
+Smaller choices follow the same idea. An unexpected error shows the page only
+its type ("ValueError"), and the details go to the server's log, because error
+messages can contain paths, settings or document text. FastAPI's interactive
+docs pages are switched off: they load their scripts from a CDN, which the
+Content-Security-Policy forbids. And `rag serve` listens on 127.0.0.1 unless
+you ask for more with `--host`.
+
+### Concept 5: The image, built in two stages
+
+A Docker **image** is a read-only file system plus a command to run: here,
+Python, the package and its dependencies, and `rag serve`. A **container** is
+a running instance of an image. Each instruction in the `Dockerfile` adds a
+**layer**, and Docker reuses a layer from its cache when the instruction and
+its inputs haven't changed.
+
+```
+stage "build"                                  final stage (the image you run)
+  python:3.13.18-slim-trixie@sha256:...          python:3.13.18-slim-trixie@sha256:...
+  COPY pyproject.toml, README, LICENSE, src      pip install --no-index from /wheels  (mounted)
+  pip wheel ".[web]" -> /wheels                  user rag (uid 10001), HOME, model cache
+    (the project + every dependency)             HEALTHCHECK /healthz;  CMD rag serve
+```
+
+* **Two stages.** The build stage has the build backend and downloads every
+  wheel. The final stage starts again from a clean base and installs those
+  wheels and nothing else. They are *mounted* for that one command rather
+  than copied, so they don't stay in the image as a layer.
+* **`--no-index`.** pip installs from the local wheels only and never asks
+  PyPI. If someone published a package called `rag-assistant` on PyPI, it
+  could never be picked instead of ours (a *dependency confusion* attack).
+* **Pinned by digest.** `python:3.13.18-slim-trixie` is a tag, and a tag can be
+  moved to different content. The `@sha256:...` digest is a hash of the
+  content itself, so the build always starts from exactly the same bytes.
+  Dependabot updates the tag and the digest together.
+* **An ordinary user.** The app runs as `rag`, uid 10001, never as root. If a
+  bug let an attacker run code in the container, they'd have the rights of a
+  user who owns nothing but its own folders. `USER 10001:10001` is numeric so
+  that Kubernetes can check `runAsNonRoot` without reading the image's
+  `/etc/passwd`.
+* **Folders for volumes.** `/home/rag/models` (the model cache,
+  `FASTEMBED_CACHE_PATH`) and `/home/rag/qdrant_data` are created in the image,
+  owned by `rag`. A new named volume takes the contents and owner of the folder
+  it's mounted on, so the app can write to it.
+* **A health check.** Docker asks `/healthz` every 30 seconds and marks the
+  container unhealthy after three failures. The first start downloads about
+  210 MB of models, so failures in the first five minutes don't count.
+* **`0.0.0.0` inside, `127.0.0.1` outside.** Inside the container the server
+  must listen on every interface, or the published port can't reach it.
+  *Which machines* can reach that port is decided when it's published.
+* **`.dockerignore` as an allowlist.** The build context is every file sent to
+  the builder, and anything in it can end up in a layer. Image layers are easy
+  to read (`docker history`, `docker save`), so an API key copied into an image
+  is a leaked key. Our `.dockerignore` excludes everything (`*`), then lets
+  back in exactly the files the build needs. A list of exclusions would
+  forget something one day, like `.env`.
+
+### Concept 6: Compose: the chat next to a Qdrant server
+
+Embedded Qdrant keeps its data in a folder and locks it: one program at a
+time. That's why, without Docker, you ingest before you start `rag serve`. A
+Qdrant **server** has no such limit, and it's what you'd run in production.
+`compose.yaml` describes both containers and how they connect:
+
+```
+your browser ── http://localhost:8000 ──► app (rag serve)  ── http://qdrant:6333 ──► qdrant
+                 published on 127.0.0.1                      a private network,      not published
+                                                             names are host names
+```
+
+| Line | Why |
+|------|-----|
+| `image: qdrant/qdrant:v1.20.2-unprivileged@sha256:...` | the server, pinned like our base image; the `unprivileged` variant runs as an ordinary user |
+| `healthcheck` with `bash -c "exec 3<>/dev/tcp/..."` | the Qdrant image has no `curl`, so bash sends the HTTP request to `/readyz` itself |
+| `depends_on: condition: service_healthy` | the app starts only when Qdrant is ready |
+| `env_file: .env` (`required: false`) | the same settings file as without Docker; `environment:` then points the app at the server |
+| `ports: "127.0.0.1:8000:8000"` | Docker writes its own firewall rules, which go around tools such as `ufw`. Published on `0.0.0.0`, the chat would be open to your whole network |
+| no `ports` for Qdrant | only the app can reach the database |
+| volumes `qdrant-storage` and `models` | data and downloaded models survive `docker compose down` (`down --volumes` deletes them) |
+| `./data:/data:ro` | your documents, read-only inside the container |
+| `read_only`, `tmpfs: /tmp`, `cap_drop: [ALL]`, `no-new-privileges` | **least privilege**: the app can't change its own files, holds no Linux capabilities and can't gain any |
+
+Each line of that last row removes something an attacker could use after
+breaking into the app: a place to hide a file, a capability, a way to become
+root. Why `tmpfs: /tmp`? With a read-only filesystem, programs still need
+somewhere for temporary files, and `/tmp` in memory is enough.
+
+### Concept 7: A dependency that reported home
+
+Testing the image with a read-only filesystem turned up a warning nobody had
+asked for: onnxruntime, the library that runs the local models, *"failed to
+persist telemetry device ID"*. Following that thread:
+
+1. Importing onnxruntime 1.32 writes a device ID to
+   `~/.cache/Microsoft/DeveloperTools/.onnxruntime/deviceid`, next to a small
+   database of events, and the library contains the address it sends them to
+   (`mobile.events.data.microsoft.com`). Its usage telemetry is on by default.
+2. We never import onnxruntime ourselves outside the model classes, but
+   qdrant-client imports fastembed whenever it's installed, and fastembed
+   imports onnxruntime. So every `rag` command did this, even `rag --help`.
+3. Searching the library for settings found `ORT_DISABLE_TELEMETRY`. With it
+   set, nothing is written.
+
+The fix is one line at the top of the package, `rag_assistant/__init__.py`:
+`os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")`. It runs before any
+module that could import onnxruntime, and `setdefault` respects your choice if
+you've set the variable yourself. The Qdrant server reports to
+`telemetry.qdrant.io` by default too, so `compose.yaml` sets
+`QDRANT__TELEMETRY_DISABLED`.
+
+Two lessons. A **read-only filesystem is also a detector**: it turns writes
+nobody knew about into errors you can see. And **you are responsible for what
+your dependencies do**, not just for which ones you chose. A tool that promises
+to keep documents on your machine has to check what its libraries send.
+
+### Concept 8: Testing a web app and an image
+
+* **In-process tests.** FastAPI's `TestClient` calls the app directly, with no
+  port and no browser, so `tests/test_web.py` runs in a few seconds: the page
+  and its headers, a streamed answer parsed event by event, every defence
+  (a wrong `Host` gets 400, a foreign `Origin` 403, a form 415), the 429 when
+  busy and the slot coming back, the timeout and the event limit.
+* **The agent's steps, live.** The test drives the real agent through
+  `ScriptedAPI` (step 3, concept 8) and checks that the stream carries step,
+  step, answer, in that order.
+* **The image in CI.** The `docker` job lints the `Dockerfile` with hadolint,
+  starts the whole stack with compose using `RAG_LLM=extractive` and
+  `RAG_EMBEDDER=hashing` (no key, no download), ingests the sample documents,
+  asks a question with `curl`, and checks that the answer arrived, that the
+  app runs as uid 10001 and that it can't write to its filesystem. Like the
+  wheel's smoke test, it tests the thing you actually ship.
+* **The page in a browser.** While building, the page was driven with
+  Playwright (a headless Chromium): ask, wait for the answer, select a
+  citation, take a screenshot, and fail on any console error, including a
+  Content-Security-Policy violation. Exercise 7 turns that into a test.
+
+### Exercises
+
+1. **Read the stream raw.** With `rag serve` running, ask from the terminal
+   and watch the events arrive:
+   `curl -N http://localhost:8000/api/ask -H "Content-Type: application/json" -d '{"question": "How does Qdrant find similar vectors quickly?"}'`.
+   Add `"agent": true` (needs Claude) and find the step events and the
+   keepalive comments.
+2. **Knock on the defences.** Repeat the request with
+   `-H "Origin: https://evil.example"`, then with `-H "Host: evil.example"`,
+   then as a form (`-d "question=hi"` without the JSON header). Write down each
+   status code and find the line in `web/app.py` that produced it.
+3. **Try an XSS.** Ingest a Markdown file containing
+   `<img src=x onerror="alert('xss')">` and ask about it: the page shows the
+   characters. Then, on a scratch branch, change one `textContent` in
+   `app.js` to `innerHTML`, reload, and read the browser console. Which
+   defence stopped the script now? Put it back.
+4. **Feel the limits.** Start `RAG_WEB_MAX_ACTIVE=1 rag serve`, open two tabs
+   and ask a slow question in both. What does the second tab show? Close the
+   first tab while it's working and ask again in the second: when does the
+   slot come back, and why not at once?
+5. **Layer cache.** Change one line in `src/`, rebuild with
+   `docker compose build`, and read which steps ran again. The dependency
+   wheels were downloaded again too. Add
+   `--mount=type=cache,target=/root/.cache/pip` to the build stage's `RUN`
+   (and drop `PIP_NO_CACHE_DIR` there) and time a rebuild before and after.
+6. **Inspect what you ship.** Run `docker image ls`, `docker history` on the
+   image, and `docker compose exec app sh -c 'id; touch /home/rag/x'`. Which
+   packages make the image large (`du -sh /usr/local/lib/python3.13/site-packages/*`)?
+7. **A browser test.** Write a Playwright test that starts the app offline,
+   asks one of the example questions, selects the first citation and checks
+   that the quote appears, and fails on any console error.
+8. **Interview questions to practise:** *"How would you stream an LLM's
+   progress to a browser? Why SSE rather than WebSockets here?"*, *"Your tool
+   listens only on localhost. Is it safe from websites?"*, *"Why build an
+   image in two stages, and why pin a base image by digest?"* and *"What
+   does it take to run a container as non-root, with a read-only
+   filesystem?"*
+
+### What's next
+
+Step 5 measures the assistant instead of trusting it: a set of questions with
+known answers, retrieval metrics (did the right chunk come back, and how
+high?), answer quality judged against the sources, how often the self-check
+agrees with a human, and cost and time per question. Then a README written for
+someone who has thirty seconds.
