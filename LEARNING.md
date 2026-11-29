@@ -1179,7 +1179,7 @@ with one command on any machine that has Docker.
 | File | Job |
 |------|-----|
 | `src/rag_assistant/web/app.py` | The web server: the page, `/api/info`, `POST /api/ask`, and the defences of concept 4 |
-| `src/rag_assistant/web/stream.py` | Runs a question on a worker thread and turns its steps and answer into server-sent events, within limits |
+| `src/rag_assistant/web/stream.py` | Runs a question on a worker thread and turns its steps and answer into server-sent events, within limits, and stops the work when no one is waiting any more |
 | `src/rag_assistant/web/views.py` | Turns an `Answer` into the JSON the page draws: pieces of text with their citations and quotes, sources, steps, notes |
 | `src/rag_assistant/web/assistant.py` | What every question shares: the retriever, the answerer, the agent, and a lock around the embedded database and models |
 | `src/rag_assistant/web/static/` | The page: one HTML file, one script, one stylesheet. No framework and no build step |
@@ -1258,10 +1258,11 @@ and turns each item into an event:
 
 ```
 request thread                             worker thread
-  start the worker ────────────────────►   assistant.ask(question, on_step=...)
+  start the worker ────────────────────►   assistant.ask(question, on_step=..., should_stop=...)
   loop: wait for the next item  ◄─ queue ─    each step: ("step", step)
         send it as an event                   at the end: ("answer", answer) or ("error", e)
         nothing for 15 s? send ": still working"
+  done, or gave up: set the stop event ───►   before each request to the API: stop?
 ```
 
 How do steps reach the queue without changing the agent? The agent appends
@@ -1278,13 +1279,41 @@ Power of Ten rule 2 applies to a web server too, so every wait has a bound:
 | Events in one stream | `MAX_EVENTS` (1,000) | an error event; an agent's budgets keep real streams far below it |
 | Questions at the same time | `RAG_WEB_MAX_ACTIVE` (2) | the next request gets HTTP 429 with `Retry-After: 5` |
 | Length of a question | 2,000 characters | HTTP 422, and the text box won't take more |
+| Size of a request body | `MAX_BODY_BYTES` (64 KB) | HTTP 413, before the body is read (concept 4) |
 
 The concurrency limit is a `threading.BoundedSemaphore`, and **the worker
-gives its slot back when its work ends, not when the browser leaves**. Python
-can't stop a running thread from outside, so a question whose tab was closed
-still runs to the end, still calls the API and still uses the CPU. If closing
-the tab freed the slot, ten opened-and-closed tabs could start ten agents at
-once.
+gives its slot back when its work ends, not when the browser leaves**. If
+closing the tab freed the slot, ten opened-and-closed tabs could start ten
+agents at once.
+
+So the work must end soon after no one is waiting for it. Python can't stop a
+running thread from outside, so the thread is asked to stop itself. That's
+called **cooperative cancellation**:
+
+1. The stream holds a `threading.Event`. It's set when the stream ends, for
+   whatever reason: the answer was sent, the deadline passed, or the browser
+   left.
+2. The worker hands `event.is_set` to the agent as `should_stop`, and the
+   agent asks it before each request to the API: the first of an attempt,
+   each one after a reply, and the self-check's. Once it's true, the agent
+   raises `AnswerStoppedError`, the worker logs one line, and the slot comes
+   back.
+3. The agent asks in its own loop, never inside a tool. The SDK's tool runner
+   catches whatever a tool raises and sends it to the model as an error
+   result, so stopping there would only lead to one more request.
+
+The agent still finishes reading the reply it's in the middle of, usually a
+few seconds. A plain question (no agent) is one search and at most one
+request, so it simply runs to the end.
+
+One detail is easy to miss: how does the stream learn that the browser left?
+Starlette reads a plain generator such as `events()` on a worker thread and,
+when the connection drops, just stops reading it. It doesn't close the
+generator, so a `finally` inside it runs only when the garbage collector gets
+to it, which can be much later. So the events go out through
+`EventStreamResponse`, a `StreamingResponse` whose `__call__` sets the event
+in its own `finally`, which runs as soon as the response is over, however it
+ended.
 
 One more thing about threads: the embedded Qdrant database and the ONNX models
 aren't documented as safe to use from several threads at once. `Assistant`
@@ -1323,13 +1352,14 @@ terminal never disagree about what the answer says.
 
 The most important lesson of this step: **every web page you open can send
 requests to `http://localhost:8000`.** Your browser runs code from any site
-you visit, and that code can reach your own machine. Three attacks matter
+you visit, and that code can reach your own machine. Four attacks matter
 here:
 
 | Attack | What the attacker does | Defence here |
 |--------|------------------------|--------------|
 | **Cross-site request forgery (CSRF)** | A page you visit posts a question to your local server. It can't read the answer, but it spends your API credits, and with the agent it decides what gets searched and fetched. | `/api/ask` accepts only `Content-Type: application/json`. A page may send another site a form or plain text without asking, but for JSON the browser first asks the server for permission (a CORS *preflight*), and ours never grants it. The `Origin` header must also match the server. |
-| **DNS rebinding** | A page on `evil.example` waits, then points its own domain at 127.0.0.1. Its requests now reach your server and count as the same origin, so it *can* read the answers. | The server answers only the host names in `RAG_WEB_ALLOWED_HOSTS`. The rebound page still sends `Host: evil.example`, and gets HTTP 400 (`TrustedHostMiddleware`). |
+| **DNS rebinding** | A page on `evil.example` waits, then points its own domain at 127.0.0.1. Its requests now reach your server and count as the same origin, so it *can* read the answers. | The server answers only the host names in `RAG_WEB_ALLOWED_HOSTS`, plus `localhost` and `127.0.0.1`, names no attacker controls. The rebound page still sends `Host: evil.example`, and gets HTTP 400 (`TrustedHostMiddleware`). |
+| **Exhausting memory** | A page sends your server a body of a gigabyte as plain text. That needs no permission (it's a "simple" request), and FastAPI reads the whole body before any check runs, so the 415 came only after it was all in memory. A few at once take gigabytes, until the system kills the server. | FastAPI's `max_body_size` (`MAX_BODY_BYTES`, 64 KB). A bigger body gets HTTP 413 at once, from its `Content-Length` or while it arrives, before it's read. |
 | **Cross-site scripting (XSS)** | A document or web page contains `<img src=x onerror=...>`, and the answer quotes it. If the page inserted it as HTML, the attacker's script would run inside your chat. | The page sets only `textContent`, never `innerHTML` (a test reads `app.js` to make sure), makes links only of `http:` and `https:` addresses, and the Content-Security-Policy lets the browser run only the server's own script file. |
 
 Notice that XSS has two independent defences. Each would stop it alone; with
@@ -1337,7 +1367,10 @@ both, a mistake in one is not a hole. That's **defence in depth**.
 
 Smaller choices follow the same idea. An unexpected error shows the page only
 its type ("ValueError"), and the details go to the server's log, because error
-messages can contain paths, settings or document text. FastAPI's interactive
+messages can contain paths, settings or document text. A refused question
+(HTTP 422) says which field is wrong and why, without copying what was sent
+back. The security headers go on every response, error pages included:
+`SecurityHeaders` wraps the whole app, outside FastAPI's own error handling. FastAPI's interactive
 docs pages are switched off: they load their scripts from a CDN, which the
 Content-Security-Policy forbids. And `rag serve` listens on 127.0.0.1 unless
 you ask for more with `--host`.
@@ -1454,8 +1487,15 @@ to keep documents on your machine has to check what its libraries send.
 * **In-process tests.** FastAPI's `TestClient` calls the app directly, with no
   port and no browser, so `tests/test_web.py` runs in a few seconds: the page
   and its headers, a streamed answer parsed event by event, every defence
-  (a wrong `Host` gets 400, a foreign `Origin` 403, a form 415), the 429 when
+  (a wrong `Host` gets 400, a foreign `Origin` 403, a form 415, a huge body
+  413, and every one of them carries the security headers), the 429 when
   busy and the slot coming back, the timeout and the event limit.
+* **Stopping.** One test lets the deadline pass and checks that the work takes
+  at most one more step; another closes the stream after its first step and
+  waits for the slot to come back. That second test keeps a reference to the
+  generator, as a real server can, so it passes only because
+  `EventStreamResponse` stops the work itself: without it, the work ran all
+  its steps.
 * **The agent's steps, live.** The test drives the real agent through
   `ScriptedAPI` (step 3, concept 8) and checks that the stream carries step,
   step, answer, in that order.
@@ -1468,7 +1508,56 @@ to keep documents on your machine has to check what its libraries send.
 * **The page in a browser.** While building, the page was driven with
   Playwright (a headless Chromium): ask, wait for the answer, select a
   citation, take a screenshot, and fail on any console error, including a
-  Content-Security-Policy violation. Exercise 7 turns that into a test.
+  Content-Security-Policy violation. The review's page findings were checked
+  the same way, at phone, tablet and desktop widths, before and after each
+  fix. Exercise 7 turns that into a test.
+
+### Concept 9: What the review found
+
+Before the hand-over, the step got an independent review: one reviewer for the
+streaming and the server, one for the page, one for security. They ran
+experiments rather than only reading, and every check was green when they
+started. Each finding below was reproduced on the code as it was, then fixed:
+the server's with a test each, the page's checked in a browser before and
+after.
+
+1. **A question no one waited for kept running.** After the deadline, or when
+   the tab closed, the agent went on making requests, spending credits and
+   holding its slot, so the next question got 429 for minutes. Fixed with
+   cooperative cancellation (concept 2).
+2. **Any web page could fill the server's memory** with one huge plain-text
+   request, read in full before the 415. Fixed with a 64 KB body limit
+   (concept 4).
+3. **Some responses lacked the security headers:** the 400 for a wrong host
+   and every 500, because `SecurityHeaders` was added inside other layers. It
+   now wraps the whole app.
+4. **Odd input became HTTP 500.** An `Origin` with an unclosed bracket made
+   `urlsplit` raise, and FastAPI's own 422 page failed on a lone surrogate
+   (`"\ud800"`), which it can't encode as UTF-8. Both now get the refusal
+   they should (403 and 422).
+5. **The page:** a box ticked before the page learned that no agent exists
+   stayed ticked, so every question failed; long URLs pushed the chat sideways
+   on a phone; Safari sent half-typed Japanese when Enter confirmed a word;
+   "Answered by null" when nothing matched; the working dots ignored
+   reduced-motion settings and were read aloud; two colours missed the WCAG
+   contrast minimum of 4.5:1.
+6. **Rare failures waited for the deadline.** A worker that raised
+   `SystemExit` (a library calling `sys.exit()`) sent no event, so the page
+   waited ten minutes for an answer that would never come.
+7. **`StepLog` broke the `list` contract.** Its first argument was the
+   callback, not the items, so `dataclasses.asdict(answer)`, which rebuilds a
+   list as `type(steps)(items)`, silently lost every step, and copying an
+   answer announced its steps a second time.
+
+A review of the Docker files found one more: with `RAG_WEB_ALLOWED_HOSTS` set
+to only the name you share the chat under, Docker's health check, which asks
+for `http://127.0.0.1:8000/healthz`, got 400, and the container was marked
+unhealthy. `localhost` and `127.0.0.1` are now always allowed.
+
+**Lesson:** most of these sit where two parts meet: the agent and the stream,
+Starlette and a generator, FastAPI and a middleware, the page and a browser's
+input method. Tests of each part alone pass. A review that drives the whole
+thing, the way a person or an attacker would, finds what's left.
 
 ### Exercises
 
@@ -1488,8 +1577,9 @@ to keep documents on your machine has to check what its libraries send.
    defence stopped the script now? Put it back.
 4. **Feel the limits.** Start `RAG_WEB_MAX_ACTIVE=1 rag serve`, open two tabs
    and ask a slow question in both. What does the second tab show? Close the
-   first tab while it's working and ask again in the second: when does the
-   slot come back, and why not at once?
+   first tab while the agent is working and ask again in the second: when does
+   the slot come back, and why not at once? Find the line in the server's log
+   that says the question was stopped.
 5. **Layer cache.** Change one line in `src/`, rebuild with
    `docker compose build`, and read which steps ran again. The dependency
    wheels were downloaded again too. Add
@@ -1503,10 +1593,10 @@ to keep documents on your machine has to check what its libraries send.
    that the quote appears, and fails on any console error.
 8. **Interview questions to practise:** *"How would you stream an LLM's
    progress to a browser? Why SSE rather than WebSockets here?"*, *"Your tool
-   listens only on localhost. Is it safe from websites?"*, *"Why build an
-   image in two stages, and why pin a base image by digest?"* and *"What
-   does it take to run a container as non-root, with a read-only
-   filesystem?"*
+   listens only on localhost. Is it safe from websites?"*, *"How do you stop
+   work that's running on a thread in Python?"*, *"Why build an image in two
+   stages, and why pin a base image by digest?"* and *"What does it take to
+   run a container as non-root, with a read-only filesystem?"*
 
 ### What's next
 

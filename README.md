@@ -23,7 +23,7 @@ its sources.
 - [x] **Step 2: Answers with citations.** Claude with native `search_result` citations (sentence-level quotes), refusal and fallback handling, an offline extractive baseline, `rag ask`
 - [x] **Engineering standards.** CI/CD on GitHub Actions, the NASA/JPL Power of Ten rules adapted to Python, strict typing, security scanning, release automation
 - [x] **Step 3: Agentic layer.** `rag ask --agent`: Claude chooses its sources (your documents, the web, the PyPI API) in a bounded tool loop; a cross-encoder reranks retrieved chunks; a second model checks the answer against its citations and asks for a revision when it isn't supported
-- [x] **Step 4: Chat UI and Docker.** `rag serve`: a web chat that streams the agent's steps as it works and shows the exact quote behind each citation, defended against cross-site requests, DNS rebinding and XSS; a two-stage, non-root Docker image and a compose file that runs it next to a Qdrant server, both smoke-tested in CI
+- [x] **Step 4: Chat UI and Docker.** `rag serve`: a web chat that streams the agent's steps as it works and shows the exact quote behind each citation, defended against cross-site requests, DNS rebinding, XSS and oversized requests, and it stops an agent no one is waiting for; a two-stage, non-root Docker image and a compose file that runs it next to a Qdrant server, both smoke-tested in CI
 - [ ] Step 5: Evaluation
 
 ## Quick start

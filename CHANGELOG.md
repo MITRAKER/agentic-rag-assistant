@@ -18,12 +18,15 @@ chat and Docker.
   build step, in light and dark themes. It needs the optional `web` extra:
   `pip install "rag-assistant[web]"`.
 - Defences for a server that every web page you open can reach: it answers
-  only the host names in `RAG_WEB_ALLOWED_HOSTS` (against DNS rebinding),
-  takes questions only as JSON from its own page (against cross-site
-  requests), and sends a strict Content-Security-Policy; the page shows
-  every text as text, never as HTML. At most `RAG_WEB_MAX_ACTIVE` questions
-  run at once (the next one gets HTTP 429), and each gets `RAG_WEB_TIMEOUT`
-  seconds.
+  only the host names in `RAG_WEB_ALLOWED_HOSTS`, plus `localhost` and
+  `127.0.0.1` (against DNS rebinding), takes questions only as JSON from its
+  own page (against cross-site requests), refuses a request body over 64 KB
+  before reading it (HTTP 413), and sends a strict Content-Security-Policy
+  with every response, error pages included; the page shows every text as
+  text, never as HTML. At most `RAG_WEB_MAX_ACTIVE` questions run at once
+  (the next one gets HTTP 429), and the page waits `RAG_WEB_TIMEOUT` seconds
+  for each. When it stops waiting, or the browser leaves, the agent stops
+  before its next request to the API and gives its place back.
 - A Docker image (`Dockerfile`): built in two stages, installed from
   wheels only, run as an ordinary user, with a health check. `compose.yaml`
   runs it next to a Qdrant server: `docker compose up --build --wait`. The
@@ -35,8 +38,9 @@ chat and Docker.
   asked over HTTP. Dependabot now also updates the Docker images, and CodeQL
   also scans the page's JavaScript and the workflows.
 - `ClaudeAgent.answer()` takes an `on_step` callback that hears about each
-  step as the agent takes it (`StepLog`), and `get_answerer()` can reuse a
-  client.
+  step as the agent takes it (`StepLog`), and a `should_stop` callback that
+  it asks before each request to the API: once it returns True, the agent
+  raises `AnswerStoppedError`. `get_answerer()` can reuse a client.
 - An agent (`rag ask --agent`). Claude chooses where to look for each
   question, in a loop with hard limits: the user's documents
   (`search_documents`), live package data from the PyPI JSON API
