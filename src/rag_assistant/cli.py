@@ -262,7 +262,7 @@ def serve(
     port: int = typer.Option(8000, min=1, max=65535, help="Port to listen on"),
     demo: Annotated[bool, typer.Option(help="Use an isolated fictional index offline")] = False,
 ) -> None:
-    """Start the web chat at http://HOST:PORT. For configured chat, install the "web" extra."""
+    """Start the web chat at http://HOST:PORT. Configured chat needs the optional "web" extra."""
     if demo:
         _serve_demo(host, port)
         return
