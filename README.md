@@ -24,7 +24,7 @@ its sources.
 - [x] **Engineering standards.** CI/CD on GitHub Actions, the NASA/JPL Power of Ten rules adapted to Python, strict typing, security scanning, release automation
 - [x] **Step 3: Agentic layer.** `rag ask --agent`: Claude chooses its sources (your documents, the web, the PyPI API) in a bounded tool loop; a cross-encoder reranks retrieved chunks; a second model checks the answer against its citations and asks for a revision when it isn't supported
 - [x] **Step 4: Chat UI and Docker.** `rag serve`: a web chat that streams the agent's steps as it works and shows the exact quote behind each citation, defended against cross-site requests, DNS rebinding, XSS and oversized requests, and it stops an agent no one is waiting for; a two-stage, non-root Docker image and a compose file that runs it next to a Qdrant server, both smoke-tested in CI
-- [ ] Step 5: Evaluation
+- [x] **Step 5: Evaluation.** Score a versioned fictional corpus against independently written expected answers, citations, and abstentions.
 
 ## Quick start
 
@@ -51,6 +51,14 @@ Settings are environment variables; see [`.env.example`](.env.example). An
 invalid value (for example `RAG_TOP_K=0`) stops the program with a message
 naming the variable.
 
+### Try the offline demo
+
+`rag serve --demo` opens the fictional Quillwood workspace at
+http://127.0.0.1:8000. It loads two packaged documents into a fresh in-memory
+index and uses hashing embeddings, lexical reranking, and extractive answers.
+Try the suggested returns and cancellation questions, then open a citation
+to inspect its exact quote. The demo runs without API keys or model downloads.
+
 The embedded database (`RAG_QDRANT_PATH`) can be opened by one program at a
 time, so ingest before you start `rag serve`, or stop it first. With a Qdrant
 server (`RAG_QDRANT_URL`, or Docker below) both can run at once.
@@ -71,6 +79,27 @@ The first start downloads the embedding and reranking models (about 210 MB)
 into a volume, so it takes a minute or two. The chat is published on
 127.0.0.1 only, Qdrant isn't published at all, and the app runs as an
 ordinary user with a read-only filesystem.
+
+Run `docker compose --profile demo up --build --wait demo` to open the same
+offline workspace at http://127.0.0.1:8001. The demo uses the existing image
+and starts without the persistent Qdrant service.
+
+## Evaluation
+
+```bash
+rag evaluate --output evaluation.json
+```
+
+The bundled fictional cases score expected sentences, source recall, citation
+coverage, quote support, and abstention. The report records case and corpus
+hashes. An exit code of 1 indicates at least one failed case, and 2 indicates an
+invalid run. The published baseline includes near-topic failures.
+
+For an optional Claude comparison on the same fixtures, use
+`rag evaluate --backend claude --allow-network` or
+`rag evaluate --backend agent --allow-network`. These modes use the configured
+Anthropic account and can incur usage charges. The evaluation agent uses
+document search only. See the [fixture guide](src/rag_assistant/evaluation_data/v1/README.md).
 
 ## What leaves your machine
 

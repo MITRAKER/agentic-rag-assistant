@@ -94,10 +94,15 @@ def api_error_detail(error: APIError) -> str:
 def request_error_detail(error: APIError | httpx2.RequestError) -> str:
     """What went wrong with a request to the API, in one line.
 
-    The SDK raises an APIError when a request fails, but a connection that breaks
-    off in the middle of a streamed reply reaches us as httpx2's own RequestError.
+    SDK releases differ in how they expose a stream that breaks off. Preserve
+    the useful detail from either the transport error or a wrapped transport error.
     """
+    import httpx2
     from anthropic import APIError
+
+    cause = error.__cause__
+    if isinstance(cause, (httpx2.ReadError, httpx2.ReadTimeout, httpx2.RemoteProtocolError)):
+        error = cause
 
     if isinstance(error, APIError):
         return api_error_detail(error)
