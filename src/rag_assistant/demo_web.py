@@ -218,11 +218,14 @@ class ChatHandler(BaseHTTPRequestHandler):
         return False
 
     def _query(self) -> Query:
+        length = request_length(self.headers.get("Content-Length"))
+        # A small rejected request still needs to be consumed before closing
+        # the socket, or the operating system can reset it before the 415 arrives.
+        body = self.rfile.read(length)
         if self.headers.get_content_type() != "application/json":
             raise RequestError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send application/json.")
-        length = request_length(self.headers.get("Content-Length"))
         try:
-            return Query.model_validate_json(self.rfile.read(length))
+            return Query.model_validate_json(body)
         except ValidationError as error:
             message = "Enter a question up to 4,000 characters and choose a valid answer mode."
             raise RequestError(HTTPStatus.BAD_REQUEST, message) from error
