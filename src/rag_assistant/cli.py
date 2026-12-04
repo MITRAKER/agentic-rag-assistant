@@ -5,16 +5,20 @@ rag search "what is RAG?"       # search and rerank, prints the best chunks
 rag ask "what is RAG?"          # answer with citations
 rag ask --agent "what is RAG?"  # let Claude choose its sources and check its answer
 rag serve                       # the web chat, on http://localhost:8000
+rag serve --demo                # open the isolated fictional demo
+rag evaluate                    # run the versioned offline evaluation
 rag stats                       # how many chunks are stored
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
 import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, NoReturn
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, NoReturn, cast
 
 import typer
 from pydantic import ValidationError
@@ -29,7 +33,11 @@ from rag_assistant.vectorstore import VectorStore, make_client
 if TYPE_CHECKING:
     from pydantic_core import ErrorDetails
 
+    from rag_assistant.evaluation_backends import Backend
+
 app = typer.Typer(help="Agentic RAG knowledge assistant", no_args_is_help=True)
+# The demo container publishes its port on the host's loopback interface.
+CONTAINER_BIND = "0.0.0.0"  # noqa: S104  # nosec B104
 
 
 def _host_for_browser(host: str) -> str:
@@ -252,8 +260,12 @@ def serve(
         "127.0.0.1", help="Address to listen on. 0.0.0.0 accepts other machines (Docker needs it)."
     ),
     port: int = typer.Option(8000, min=1, max=65535, help="Port to listen on"),
+    demo: Annotated[bool, typer.Option(help="Use an isolated fictional index offline")] = False,
 ) -> None:
-    """Start the web chat at http://HOST:PORT. It needs the optional "web" extra."""
+    """Start the web chat at http://HOST:PORT. For configured chat, install the "web" extra."""
+    if demo:
+        _serve_demo(host, port)
+        return
     # The help screen reads square brackets as formatting, so the install command
     # is in the message below, shown when the extra is missing, and in the README.
     try:
@@ -272,6 +284,52 @@ def serve(
             uvicorn.run(create_app(assistant, settings), host=host, port=port)
     except (MissingCredentialsError, EmbeddingModelError, RerankerModelError) as e:
         _fail(str(e))
+
+
+def _serve_demo(host: str, port: int) -> None:
+    from rag_assistant.demo_web import Chat, demo_settings, seed_demo, serve_chat
+
+    if host not in ("127.0.0.1", "localhost", CONTAINER_BIND):
+        _fail("Use 127.0.0.1 for local chat, or 0.0.0.0 inside a container.")
+    settings = demo_settings()
+    try:
+        with _open_retriever(settings) as retrieve:
+            documents = seed_demo(settings, retrieve)
+            typer.echo(f"Open http://127.0.0.1:{port} in your browser.")
+            serve_chat(Chat(settings, retrieve, documents), host, port)
+    except OSError as error:
+        _fail(f"Could not open the chat workspace: {error}")
+    except KeyboardInterrupt:
+        typer.echo("\nChat server stopped.")
+
+
+@app.command()
+def evaluate(
+    cases: Annotated[Path | None, typer.Option(help="Path to an evaluation case manifest")] = None,
+    corpus: Annotated[Path | None, typer.Option(help="Directory of evaluation documents")] = None,
+    output: Annotated[Path | None, typer.Option(help="Write the JSON report to this path")] = None,
+    backend: Annotated[str, typer.Option(help="extractive, claude, or agent")] = "extractive",
+    allow_network: Annotated[bool, typer.Option(help="Allow requests to Claude")] = False,
+) -> None:
+    """Evaluate the offline pipeline against independent expected evidence."""
+    from rag_assistant.evaluate import evaluate as run_evaluation
+
+    try:
+        if backend not in ("extractive", "claude", "agent"):
+            raise ValueError("Choose extractive, claude, or agent for --backend.")
+        report = run_evaluation(
+            cases, corpus, cast("Backend", backend), allow_network=allow_network
+        )
+        rendered = json.dumps(report.to_dict(), indent=2) + "\n"
+        if output is None:
+            typer.echo(rendered, nl=False)
+        else:
+            output.write_text(rendered, encoding="utf-8")
+    except (OSError, ValueError) as error:
+        typer.secho(f"Could not run evaluation: {error}", fg="red", err=True)
+        raise typer.Exit(2) from error
+    if not report.passed:
+        raise typer.Exit(1)
 
 
 @app.command()

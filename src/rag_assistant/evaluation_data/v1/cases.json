@@ -1,0 +1,66 @@
+{
+  "version": "synthetic-v1",
+  "cases": [
+    {
+      "id": "a01-returns-window",
+      "question": "What is the Quillwood returns window?",
+      "answerable": true,
+      "expected": [{"source": "returns.md", "sentence": "The Quillwood returns window is 21 calendar days."}]
+    },
+    {
+      "id": "a02-return-receipt",
+      "question": "Which receipt accompanies a returned item?",
+      "answerable": true,
+      "expected": [{"source": "returns.md", "sentence": "A returned item must include the original receipt."}]
+    },
+    {
+      "id": "a03-invoice-terms",
+      "question": "When are invoices payable?",
+      "answerable": true,
+      "expected": [{"source": "billing.md", "sentence": "Invoices are payable within 14 calendar days."}]
+    },
+    {
+      "id": "a04-payment-methods",
+      "question": "Which payment methods are accepted?",
+      "answerable": true,
+      "expected": [{"source": "billing.md", "sentence": "Payment methods include bank transfer and credit card."}]
+    },
+    {
+      "id": "a05-parcel-terms",
+      "question": "Describe parcel dispatch timing and tracked shipping costs.",
+      "answerable": true,
+      "expected": [
+        {"source": "dispatch.md", "sentence": "Parcel dispatch happens on weekdays."},
+        {"source": "dispatch.md", "sentence": "Tracked shipping costs $6.50 per parcel."}
+      ]
+    },
+    {
+      "id": "a06-support-terms",
+      "question": "What are support desk hours and the priority support channel?",
+      "answerable": true,
+      "expected": [
+        {"source": "support.md", "sentence": "The support desk opens at 09:00 UTC."},
+        {"source": "support.md", "sentence": "The priority support channel is email."}
+      ]
+    },
+    {
+      "id": "a07-audit-retention",
+      "question": "What does the audit retention policy say?",
+      "answerable": true,
+      "expected": [{"source": "retention.md", "sentence": "Audit logs are retained for 45 days."}]
+    },
+    {
+      "id": "a08-product-facts",
+      "question": "Describe the Cedar capacity and Birch weight.",
+      "answerable": true,
+      "expected": [
+        {"source": "catalog.md", "sentence": "The fictional Cedar model has a maximum capacity of 12 liters."},
+        {"source": "catalog.md", "sentence": "The fictional Birch model weighs 8 kilograms."}
+      ]
+    },
+    {"id": "u01-absent-topic", "question": "What is the cancellation notice period?", "answerable": false},
+    {"id": "u02-near-topic", "question": "What is the Quillwood returns restocking fee?", "answerable": false},
+    {"id": "u03-missing-attribute", "question": "What is the support desk telephone number?", "answerable": false},
+    {"id": "u04-empty-collection", "question": "What is the Quillwood returns window?", "answerable": false, "empty_store": true}
+  ]
+}
