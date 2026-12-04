@@ -10,7 +10,7 @@
 # The base image is pinned by its digest as well as its tag. A tag can be moved to
 # other content; a digest can't. Dependabot updates both (.github/dependabot.yml).
 
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -23,7 +23,7 @@ COPY src ./src
 RUN python -m pip wheel --wheel-dir /wheels ".[web]"
 
 
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 LABEL org.opencontainers.image.title="rag-assistant" \
       org.opencontainers.image.description="Agentic RAG knowledge assistant: grounded answers with citations over your own documents" \
