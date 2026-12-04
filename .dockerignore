@@ -1,0 +1,13 @@
+# The build context is what `docker build` sends to the builder. This file lists
+# what to send rather than what to leave out: a list of exclusions can miss a file
+# nobody thought of, such as a .env holding an API key or a local database.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+# ...without anything Python or the tools generate inside src.
+**/__pycache__
+**/*.py[cod]
+**/.mypy_cache
+**/.ruff_cache

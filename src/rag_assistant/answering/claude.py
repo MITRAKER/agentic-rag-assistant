@@ -104,6 +104,60 @@ def request_error_detail(error: APIError | httpx2.RequestError) -> str:
     return f"the reply broke off ({type(error).__name__}: {error})"
 
 
+def explain_failure(error: Exception, model: str) -> str | None:
+    """A short, actionable message for a failed request to Claude, or None if it isn't one.
+
+    The CLI prints it and the web chat shows it, so both explain a problem the same way.
+    """
+    import anthropic
+    import httpx2
+
+    if isinstance(error, MissingCredentialsError):
+        return str(error)
+    if isinstance(error, httpx2.RequestError):  # the SDK passes on a stream that breaks off
+        return (
+            f"The connection to the Anthropic API broke off before the answer finished "
+            f"({type(error).__name__}). Try again in a moment."
+        )
+    if isinstance(error, anthropic.AnthropicError):
+        return _explain_sdk_error(error, model)
+    return None
+
+
+def _explain_sdk_error(error: Exception, model: str) -> str:
+    import anthropic
+
+    # Most specific first, because the first matching class wins: for example,
+    # APITimeoutError is a kind of APIConnectionError.
+    messages: list[tuple[type[Exception], str]] = [
+        (anthropic.AuthenticationError, "Anthropic rejected the API key. Check ANTHROPIC_API_KEY."),
+        (
+            anthropic.PermissionDeniedError,
+            "This API key can't use the model '{model}' (permission denied).",
+        ),
+        (anthropic.NotFoundError, "Model '{model}' was not found. Check RAG_LLM_MODEL."),
+        (
+            anthropic.RateLimitError,
+            "Rate limited by the Anthropic API. Wait a moment and try again.",
+        ),
+        (
+            anthropic.APITimeoutError,
+            "The Anthropic API took too long to answer. Try again in a moment.",
+        ),
+        (
+            anthropic.APIConnectionError,
+            "Couldn't reach the Anthropic API. Check your internet connection.",
+        ),
+        (anthropic.CredentialsError, "Couldn't load your Anthropic credentials: {error}"),
+    ]
+    for kind, message in messages:
+        if isinstance(error, kind):
+            return message.format(model=model, error=error)
+    if isinstance(error, anthropic.APIStatusError):
+        return f"Anthropic API error: {api_error_detail(error)}"
+    return f"Anthropic SDK error: {error}"
+
+
 def search_result_block(src: Source, source: str | None = None) -> BetaSearchResultBlockParam:
     """Turn one retrieved chunk into a `search_result` content block.
 

@@ -320,3 +320,89 @@ def test_ask_warns_when_the_agent_runs_out_of_turns(offline_env, monkeypatch):
     monkeypatch.setattr("rag_assistant.cli.answer_question", stopped)
     result = runner.invoke(app, ["ask", "anything"])
     assert "used all RAG_AGENT_MAX_TURNS replies" in result.output
+
+
+# ---- rag serve -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_uvicorn(monkeypatch):
+    """Record what `rag serve` asks uvicorn to run, and ask the app a question instead."""
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    calls = []
+
+    def run(app, host, port):
+        client = TestClient(app, base_url="http://localhost")
+        info = client.get("/api/info").json()
+        answer = client.post("/api/ask", json={"question": "What does Qdrant use HNSW for?"})
+        calls.append({"host": host, "port": port, "info": info, "answer": answer.text})
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    return calls
+
+
+def test_serve_runs_the_web_chat_on_the_stored_documents(offline_env, fake_uvicorn):
+    assert runner.invoke(app, ["ingest", SAMPLE]).exit_code == 0
+    result = runner.invoke(app, ["serve", "--port", "9000"])
+    assert result.exit_code == 0, result.output
+    assert "http://localhost:9000" in result.output
+    [call] = fake_uvicorn
+    assert (call["host"], call["port"]) == ("127.0.0.1", 9000)
+    assert call["info"]["chunks"] > 0
+    assert call["info"]["agent"] is False  # RAG_LLM=extractive
+    assert "event: answer" in call["answer"]
+    assert "HNSW" in call["answer"]
+
+
+@pytest.mark.parametrize(
+    ("host", "shown"),
+    [
+        ("0.0.0.0", "http://localhost:8000"),  # noqa: S104
+        ("::", "http://localhost:8000"),
+        ("::1", "http://localhost:8000"),
+        ("10.0.0.5", "http://10.0.0.5:8000"),
+        ("fd00::5", "http://[fd00::5]:8000"),
+        ("myserver.lan", "http://myserver.lan:8000"),
+    ],
+)
+def test_serve_shows_where_to_open_the_chat(offline_env, fake_uvicorn, host, shown):
+    result = runner.invoke(app, ["serve", "--host", host])
+    assert result.exit_code == 0, result.output
+    assert shown in result.output
+    assert fake_uvicorn[0]["host"] == host
+
+
+def test_serve_without_the_web_extra_says_how_to_install_it(offline_env, monkeypatch):
+    monkeypatch.setitem(sys.modules, "uvicorn", None)  # makes `import uvicorn` fail
+    result = runner.invoke(app, ["serve"])
+    assert result.exit_code == 1
+    assert 'pip install "rag-assistant[web]"' in result.output
+
+
+def test_serve_help_names_the_web_extra():
+    result = runner.invoke(app, ["serve", "--help"])
+    assert result.exit_code == 0
+    assert 'the optional "web" extra' in " ".join(result.output.split())
+
+
+def test_serve_without_an_api_key_explains_what_to_do(offline_env, monkeypatch, fake_uvicorn):
+    monkeypatch.setenv("RAG_LLM", "claude")
+    result = runner.invoke(app, ["serve"])
+    assert result.exit_code == 1
+    assert "ANTHROPIC_API_KEY" in result.output
+    assert fake_uvicorn == []  # the server never started
+
+
+def test_serve_explains_a_model_that_cannot_be_downloaded(offline_env, monkeypatch, fake_uvicorn):
+    from rag_assistant.embeddings import EmbeddingModelError
+
+    def offline(settings):
+        raise EmbeddingModelError("Couldn't load the embedding model: no internet.")
+
+    monkeypatch.setattr("rag_assistant.web.assistant.get_embedder", offline)
+    result = runner.invoke(app, ["serve"])
+    assert result.exit_code == 1
+    assert "Couldn't load the embedding model" in result.output
+    assert "Traceback" not in result.output

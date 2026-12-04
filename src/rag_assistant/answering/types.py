@@ -6,6 +6,7 @@ API in step 4 and the evaluation in step 5 don't care which answerer ran.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
@@ -67,6 +68,41 @@ class Step:
     tool: str  # "search_documents", "web_search", "self_check", ...
     input: str  # the query, URL or package name it was given
     outcome: str  # what came back, e.g. "5 passages" or "error: ..."
+
+
+class StepLog(list[Step]):
+    """The agent's steps, in order, which also tells `on_step` about each one as it's added.
+
+    The web chat passes an `on_step` that streams each step to the browser, so you
+    watch the agent work instead of waiting for its answer. A web search's outcome is
+    filled in after its step is added, so a live view should show the tool and input.
+
+    It is still a list: StepLog(steps) holds those steps, as list(steps) would, and
+    code that rebuilds a list that way (dataclasses.asdict does) keeps every step.
+    """
+
+    def __init__(
+        self, steps: Iterable[Step] = (), *, on_step: Callable[[Step], None] | None = None
+    ) -> None:
+        super().__init__(steps)
+        self._on_step = on_step
+
+    def append(self, step: Step) -> None:
+        super().append(step)
+        if self._on_step is not None:
+            self._on_step(step)
+
+    def __reduce__(self) -> tuple[type[StepLog], tuple[list[Step]]]:
+        # How copy, deepcopy and pickle rebuild it: the steps, without `on_step`. A copy
+        # is a record of what happened, so it must not announce the steps a second time.
+        return (StepLog, (list(self),))
+
+
+class AnswerStoppedError(Exception):
+    """Raised when an answer is stopped before it's finished, because no one is waiting for it.
+
+    The agent asks `should_stop` before each request to the API (see ClaudeAgent.answer).
+    """
 
 
 @dataclass

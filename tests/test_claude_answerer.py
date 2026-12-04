@@ -223,3 +223,11 @@ def test_rejects_empty_sources_and_bad_max_tokens():
         ClaudeAnswerer(client).answer("q", [])
     with pytest.raises(ValueError, match="max_tokens"):
         ClaudeAnswerer(client, max_tokens=0)
+
+
+def test_explain_failure_leaves_other_errors_alone():
+    from rag_assistant.answering.claude import explain_failure
+
+    assert explain_failure(ValueError("not from the API"), "claude-opus-5-5") is None
+    explained = explain_failure(anthropic.APIConnectionError(request=object()), "m")
+    assert explained == "Couldn't reach the Anthropic API. Check your internet connection."

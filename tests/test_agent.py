@@ -30,7 +30,7 @@ from rag_assistant.agent.loop import (
     trace_server_tools,
 )
 from rag_assistant.agent.tools import web_tools
-from rag_assistant.answering import CheckResult, Step
+from rag_assistant.answering import AnswerStoppedError, CheckResult, Step
 from rag_assistant.answering.claude import FALLBACK_BETA
 from rag_assistant.config import Settings
 from rag_assistant.ingestion import ingest_path
@@ -515,6 +515,46 @@ def test_a_failed_check_leads_to_one_revision_on_the_same_thread(store):
     assert "Write the whole answer again" in request_for_revision["content"]
     # Both replies' tokens count; the checker's are its own.
     assert (answer.input_tokens, answer.output_tokens) == (2000, 100)
+
+
+def test_the_agent_stops_before_its_next_request_once_told_to(store):
+    """The web chat stops an agent no one waits for: no tool run, no request after that."""
+    api = ScriptedAPI(
+        sse_reply("msg_1", [tool_call("search_documents", {"query": "HNSW"})], "tool_use"),
+        answer_citing_the_first_result("Qdrant uses HNSW."),
+    )
+    heard: list[Step] = []
+    agent = ClaudeAgent(api.client(), Retriever(store), OFFLINE)
+    with pytest.raises(AnswerStoppedError):
+        agent.answer(
+            "How does Qdrant search?",
+            on_step=heard.append,
+            should_stop=lambda: len(api.requests) >= 1,  # the page leaves during reply 1
+        )
+    assert len(api.requests) == 1
+    assert heard == []  # the search it asked for never ran
+
+
+def test_a_stopped_agent_sends_no_revision(store):
+    claim = "Qdrant was founded in 2021."
+    api = ScriptedAPI(
+        sse_reply("msg_1", [text(claim)]),
+        check_reply("unsupported", (claim,)),
+        sse_reply("msg_2", [text("never sent")]),
+    )
+    client = api.client()
+    agent = ClaudeAgent(client, Retriever(store), OFFLINE, SelfChecker(client))
+    with pytest.raises(AnswerStoppedError):
+        # The page leaves while the self-check runs, before the revision is asked for.
+        agent.answer("When was Qdrant founded?", should_stop=lambda: len(api.requests) >= 2)
+    assert len(api.requests) == 2
+    assert len(api.replies) == 1  # the revision's reply was never asked for
+
+
+def test_an_agent_no_one_stops_runs_to_the_end(store):
+    api = ScriptedAPI(sse_reply("msg_1", [text("Qdrant uses HNSW.")]))
+    agent = ClaudeAgent(api.client(), Retriever(store), OFFLINE)
+    assert agent.answer("q", should_stop=lambda: False).text == "Qdrant uses HNSW."
 
 
 def test_a_revision_request_carries_no_link_and_nothing_the_checker_wrote(store):
