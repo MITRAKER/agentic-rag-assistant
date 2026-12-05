@@ -276,6 +276,8 @@ def _corpus_files(path: Path) -> list[Path]:
         raise ValueError("Corpus must contain between 1 and 100 Markdown files.")
     if len({file.name for file in files}) != len(files):
         raise ValueError("Corpus Markdown basenames must be unique.")
+    if not all(file.is_file() for file in files):  # a pipe or a device has no size to check
+        raise ValueError("Corpus documents must be regular files.")
     if any(file.stat().st_size > MAX_INPUT_BYTES for file in files):
         raise ValueError("A corpus file exceeds the size limit.")
     return files

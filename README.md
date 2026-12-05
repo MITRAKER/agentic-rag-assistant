@@ -56,7 +56,7 @@ alone keeps the real embedding model and the cross-encoder.</sub>
   your machine, so the chat refuses cross-site requests, DNS rebinding and
   oversized bodies, shows all text as text under a strict Content-Security-
   Policy, and stops an agent once no one is waiting for its answer.
-- **Built like production code.** 369 tests run offline in about 20 seconds
+- **Built like production code.** 371 tests run offline in about 20 seconds
   with 98% branch coverage. Strict typing, linting, security scanning, a
   Power of Ten rule checker, and a non-root, read-only Docker image that CI
   builds and starts on every pull request.
@@ -138,9 +138,10 @@ cite nothing.
 Each document fits in one chunk, and a search returns five of the six
 (`top_k` is 5). So here, "Expected sources found" can only miss when the right
 file ranks last of six, and the extractive answerer copies its quotes straight
-from the retrieved passages. Those two measures matter for Claude and for a
-larger suite; on this one, the telling measures are the exact answers, the
-citations and the abstentions.
+from the retrieved passages. Those two measures matter for a larger suite,
+and the quotes also for Claude, whose citations come from the API; on this
+one, the telling measures are the exact answers, the citations and the
+abstentions.
 
 The two failures are kept on purpose, because they show a real limit. Asked
 for a restocking fee or a phone number that the documents never mention, the
@@ -153,14 +154,17 @@ explains this and the rest of the design.
 In CI, the suite runs offline on every pull request and is compared with the
 committed baseline: a case that passed and now fails, or a measure that counts
 more failures than before, fails the check. That run scores the offline
-pipeline only. CI has no API key and downloads no models, so bge-small, the
-cross-encoder and Claude aren't part of the scored run. Unit tests check the
-code that calls Claude and the cross-encoder, with stand-ins (a scripted API,
-a pretend model), and that a failed bge-small download is explained.
+pipeline only. `rag evaluate` always retrieves with hashing embeddings and the
+lexical reranker, whatever the backend, so bge-small and the cross-encoder are
+never part of a scored run, and CI has no API key, so Claude isn't either.
+Unit tests check the code that calls Claude and the cross-encoder, with
+stand-ins (a scripted API, a pretend model), and that a failed bge-small
+download is explained.
 
 `rag evaluate --backend claude --allow-network` (or
-`--backend agent --allow-network`) runs the same questions through Claude,
-which makes paid API calls; no Claude run is recorded in the repository yet.
+`--backend agent --allow-network`) runs the same questions through Claude, on
+the same offline retrieval, which makes paid API calls; no Claude run is
+recorded in the repository yet.
 The [fixture guide](src/rag_assistant/evaluation_data/v1/README.md) has the
 details. This is a small development suite, not a benchmark.
 
@@ -196,8 +200,9 @@ rag ask --agent "Which Qdrant index do my notes describe, and what is the latest
 rag serve                                # the chat, on http://localhost:8000 (Ctrl+C stops it)
 ```
 
-**To work on it:** `pip install -e ".[dev]"`, then `pytest` (offline) or
-`make check` for the pre-commit hooks, the tests and the security scans.
+**To work on it:** `pip install -e ".[dev]"` and `pre-commit install` (or
+`make install` for both), then `pytest` (offline) or `make check` for the
+pre-commit hooks, the tests and the security scans.
 
 Settings are environment variables; see [`.env.example`](.env.example). An
 invalid value (for example `RAG_TOP_K=0`) stops the program with a message

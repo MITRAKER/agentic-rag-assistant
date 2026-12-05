@@ -74,7 +74,8 @@ Before the first case runs, the command refuses, with exit status **2**:
   impossible counts (negative, over 1,000,000, or more passes than its total);
 - a baseline made from other cases, documents, backend or settings, because
   the difference would not come from the code;
-- an `--output` that is a folder, or the baseline itself.
+- an `--output` that is a folder, the baseline itself, or in a place that
+  can't be written.
 
 A wrong baseline or path therefore costs nothing, even with a provider backend.
 

@@ -6,8 +6,9 @@ and fails only when the answers got worse:
 
 * a case that passed in the baseline fails now, or
 * a measure counts more failures than in the baseline (a wrong answer, a missed
-  source or citation, a quote not found in its source, a wrong abstention), even
-  inside a case that was failing already.
+  source, citations other than the expected ones, a quote not found in its source,
+  an answer where the documents have none), even inside a case that was failing
+  already.
 
 It counts failures instead of comparing rates because one measure's total moves:
 "Quotes found in source" counts quotes, and a case that starts abstaining quotes

@@ -1805,7 +1805,9 @@ The runner also has hard limits, in the spirit of Power of Ten rules 2 and 3:
 at most 100 cases, 100 documents and 1 MB per file, and at most 12 cases per
 paid run. The questions and the baseline are read with a hard 1 MB bound
 instead of a size check first: a pipe or a device has no size for the file
-system to report, so only a bounded read stops one.
+system to report, so only a bounded read stops one. The documents are read
+several times (checked, hashed, ingested), so they must be regular files,
+whose size is checked first.
 
 ### Concept 7: A baseline turns the evaluation into a guard
 
@@ -1822,8 +1824,9 @@ when something got worse:
   that was failing already.
 
 A measure's failures are its denominator minus its numerator: a wrong exact
-answer, a missed expected source, a missing expected citation, a quote not
-found in its source, a wrong abstention. Why count failures instead of
+answer, a missed expected source, citations other than exactly the expected
+ones, a quote not found in its source, an answer where the documents have
+none. Why count failures instead of
 comparing rates? For five of the six measures the suite fixes the
 denominator, so more failures and a lower rate are the same thing. "Quotes
 found in source" counts quotes, and how many there are depends on the
@@ -1877,7 +1880,8 @@ A few details make the comparison trustworthy:
   so accepting it would silently switch off that part of the guard.
 * **Refusals cost nothing.** Everything that can be refused is refused before
   the first case runs: a broken baseline, a baseline from another experiment,
-  and an `--output` that is a folder or the baseline itself. With a paid
+  and an `--output` that is a folder, the baseline itself, or in a place that
+  can't be written. With a paid
   backend, a wrong baseline or path then costs nothing. After the run, the
   report is written before the comparison; if writing fails anyway (a full
   disk, say), you still get the summary, then the error, with exit status 2.
@@ -1920,8 +1924,9 @@ days.
 
 ### Concept 8: Paid evaluations, only when you ask
 
-`--backend claude` sends the same questions through the pipeline with Claude
-answering; `--backend agent` lets the agent choose its own searches. Both cost
+`--backend claude` sends the same questions through the same offline retrieval
+(hashing embeddings, the lexical reranker), with Claude answering;
+`--backend agent` lets the agent choose its own searches over it. Both cost
 money and reach the network, so they're fenced in:
 
 * nothing happens without `--allow-network`, and the API key and settings are
@@ -1984,7 +1989,9 @@ request at a time, which is fine on your own machine. In Docker,
 4. **Judge the judge.** With your own API key, run
    `rag evaluate --backend agent --allow-network --output agent.json`. For
    each case, judge what the checker judges: is every statement backed by the
-   quotes it cites (`citations` in the report)? Then compare with
+   quotes it cites? The report keeps the answer as plain text and all its
+   quotes in one list (`citations`), so first record each statement with its
+   own quotes (`Answer.segments`, in `score_answer`). Then compare with
    `checker_verdict`. How often does the self-check agree with you? This is
    the measurement step 3 asked for. Whether the answer is *right* is a
    separate measure: exact match, then your own review of the failed cases

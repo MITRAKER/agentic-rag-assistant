@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -355,7 +356,8 @@ def evaluate(
 
 def _same_file(path: Path, other: Path) -> bool:
     """Whether two paths name one file: spelled differently, through a link, or hard-linked."""
-    if path.resolve() == other.resolve():
+    # os.path.realpath, unlike Path.resolve before Python 3.13, doesn't raise on a link loop.
+    if os.path.realpath(path) == os.path.realpath(other):
         return True
     return path.exists() and other.exists() and path.samefile(other)
 
@@ -373,13 +375,16 @@ def _check_output(output: Path, baseline: Path | None) -> None:
 
 
 def _before_first_case(experiment: Experiment, saved: Baseline | None, output: Path | None) -> None:
-    """The last check, once the experiment is known; then the report's folder."""
+    """The last checks, once the experiment is known; then the report's folder."""
     from rag_assistant.evaluation_summary import check_same_experiment
 
     if saved is not None:
         check_same_experiment(experiment, saved)
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
+        unwritable = output.exists() and not os.access(output, os.W_OK)
+        if unwritable or not os.access(output.parent, os.W_OK):
+            raise ValueError(f"--output can't be written: {output}")
 
 
 def _save_report(report: EvaluationReport, output: Path) -> OSError | None:

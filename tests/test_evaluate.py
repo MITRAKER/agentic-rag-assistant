@@ -235,6 +235,15 @@ def test_duplicate_ids_empty_corpus_and_ambiguous_basenames_are_rejected(tmp_pat
         evaluate(cases, corpus)
 
 
+def test_corpus_documents_must_be_regular_files(tmp_path):
+    # A pipe or a device reports no size, so the size limit couldn't stop one; a folder
+    # named like a document is refused by the same check.
+    cases, corpus = tiny_suite(tmp_path)
+    (corpus / "folder.md").mkdir()
+    with pytest.raises(ValueError, match="regular files"):
+        evaluate(cases, corpus)
+
+
 def test_manifest_and_document_size_limits(tmp_path, monkeypatch):
     import rag_assistant.evaluate as module
 

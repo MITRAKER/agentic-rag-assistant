@@ -1,6 +1,8 @@
 import json
+import os
 import shutil
 import subprocess
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -48,6 +50,23 @@ def with_a_bad_quote(report):
 
 def no_case(*args, **kwargs):
     raise AssertionError("a case ran, although the command should have stopped before it")
+
+
+def feed(pipe, size):
+    """Write `size` bytes into a named pipe, as another program would."""
+    try:
+        with pipe.open("wb") as end:
+            end.write(b" " * size)
+    except BrokenPipeError:
+        pass  # the reader stopped at its limit, as it should
+
+
+def link_or_skip(link, target):
+    try:
+        link.symlink_to(target)
+    except OSError:  # Windows allows symbolic links only with a privilege
+        pytest.skip("can't create a symbolic link here")
+    return link
 
 
 def test_the_committed_baseline_still_describes_a_fresh_run(report):
@@ -192,13 +211,19 @@ def test_a_baseline_rag_evaluate_could_not_have_saved_is_refused(tmp_path, chang
         load_baseline(edited)
 
 
-@pytest.mark.skipif(not Path("/dev/zero").exists(), reason="needs a device with no size")
-def test_the_size_limit_holds_for_a_device_whose_size_stat_cannot_tell():
-    # /dev/zero reports a size of 0 and never ends: only a bounded read stops it.
-    with pytest.raises(ValueError, match="The baseline report exceeds the size limit"):
-        load_baseline(Path("/dev/zero"))
-    with pytest.raises(ValueError, match="Evaluation manifest exceeds the size limit"):
-        evaluate(Path("/dev/zero"))
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_the_size_limit_holds_for_a_pipe_whose_size_stat_cannot_tell(tmp_path, monkeypatch):
+    # A pipe reports a size of 0, so checking the size first can't stop it: only a
+    # bounded read can.
+    monkeypatch.setattr("rag_assistant.evaluate.MAX_INPUT_BYTES", 1_000)
+    for read, name in [(load_baseline, "The baseline report"), (evaluate, "Evaluation manifest")]:
+        pipe = tmp_path / f"{name}.json"
+        os.mkfifo(pipe)
+        writer = threading.Thread(target=feed, args=(pipe, 10_000), daemon=True)
+        writer.start()
+        with pytest.raises(ValueError, match=f"{name} exceeds the size limit"):
+            read(pipe)
+        writer.join(timeout=10)
 
 
 def test_without_a_baseline_every_case_must_pass(report):
@@ -265,11 +290,20 @@ def test_an_output_the_report_cannot_be_saved_to_is_refused_before_the_run(tmp_p
     saved.write_bytes(BASELINE.read_bytes())
     a_file = tmp_path / "a-file"
     a_file.write_text("", encoding="utf-8")
+    hard_link = tmp_path / "hard-link.json"
+    os.link(saved, hard_link)
+    read_only = tmp_path / "read-only"
+    read_only.mkdir()
+    access = os.access
+    monkeypatch.setattr(os, "access", lambda path, mode: path != read_only and access(path, mode))
     refused = [
         (saved, "would overwrite the baseline"),
         (tmp_path / "missing" / ".." / "baseline.json", "would overwrite the baseline"),
+        (hard_link, "would overwrite the baseline"),
+        (link_or_skip(tmp_path / "link.json", saved), "would overwrite the baseline"),
         (tmp_path, "must be a file, not a folder"),
         (a_file / "report.json", "Could not run evaluation"),  # its folder is a file
+        (read_only / "report.json", "--output can't be written"),
     ]
     for output, reason in refused:
         args = ["evaluate", "--baseline", str(saved), "--output", str(output)]
@@ -277,6 +311,16 @@ def test_an_output_the_report_cannot_be_saved_to_is_refused_before_the_run(tmp_p
         assert result.exit_code == 2, output
         assert reason in result.stderr
     assert saved.read_bytes() == BASELINE.read_bytes()
+
+
+def test_an_output_that_is_a_link_loop_ends_with_the_summary_not_a_crash(tmp_path):
+    # Path.resolve() raised RuntimeError on a loop before Python 3.13: exit 1, a traceback.
+    loop = link_or_skip(tmp_path / "loop.json", tmp_path / "loop.json")
+    args = ["evaluate", "--baseline", str(BASELINE), "--output", str(loop)]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 2
+    assert result.stdout.rstrip().endswith("No regressions against the baseline.")
+    assert "Could not save the report" in result.stderr
 
 
 def test_a_report_that_cannot_be_saved_still_shows_the_run(tmp_path, monkeypatch):

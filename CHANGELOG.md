@@ -13,8 +13,9 @@ Docker, then evaluation and an offline demo.
 
 - `rag evaluate --baseline FILE` compares a run with a saved report and fails
   only when something got worse: a case that passed now fails, or a measure
-  counts more failures than before (a wrong answer, a missed source or
-  citation, a quote not found in its source, a wrong abstention). It counts
+  counts more failures than before (a wrong answer, a missed source,
+  citations other than the expected ones, a quote not found in its source, an
+  answer where the documents have none). It counts
   failures rather than comparing rates, because the number of quotes changes
   with the answers. Known failures don't fail it. A run that is only better
   suggests saving it as the new baseline; one that is also worse asks you to
@@ -26,7 +27,8 @@ Docker, then evaluation and an offline demo.
   mistake costs nothing even with a paid backend (exit status 2): a baseline
   that isn't a complete report (a missing measure, a repeated case ID,
   impossible counts), a baseline from other cases, documents, backend or
-  settings, and an `--output` that is a folder or the baseline itself. Missing
+  settings, and an `--output` that is a folder, the baseline itself, or can't
+  be written. Missing
   folders for `--output` are created first. If saving the report fails after
   the run, the summary is still printed, then the error (exit status 2).
 - `rag evaluate` prints a summary a person can read: each measure as a
@@ -133,7 +135,8 @@ Docker, then evaluation and an offline demo.
   the SDK passes that failure on as the HTTP library's error, not its own.
 - `rag evaluate` reads the case manifest and the baseline with a hard 1 MB
   bound. It used to check the file's size first, which a pipe or a device
-  gets past.
+  gets past. A corpus document must be a regular file, whose size can be
+  checked.
 - The evaluation fixtures (`src/rag_assistant/evaluation_data/`) stay byte
   for byte the same, with LF line endings, on every operating system
   (`.gitattributes`). The questions and documents are hashed into each report,
