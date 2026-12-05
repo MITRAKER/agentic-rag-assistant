@@ -11,7 +11,7 @@ This file grows with the project. Each step explains **what** was built,
 | ⚙️ | [Engineering standards](#engineering-standards): CI/CD, NASA/JPL rules, security | ✅ done |
 | 3 | [The agentic layer](#step-3-the-agentic-layer): routing, reranking, self-checking | ✅ done |
 | 4 | [A chat page and Docker](#step-4-a-chat-page-and-docker): streaming, web security, containers | ✅ done |
-| 5 | Evaluation and a resume-ready README | ⏳ next |
+| 5 | Evaluation and an offline demonstration | ✅ done |
 
 ---
 
@@ -1598,10 +1598,24 @@ thing, the way a person or an attacker would, finds what's left.
    stages, and why pin a base image by digest?"* and *"What does it take to
    run a container as non-root, with a read-only filesystem?"*
 
-### What's next
+### Try the offline workspace
 
-Step 5 measures the assistant instead of trusting it: a set of questions with
-known answers, retrieval metrics (did the right chunk come back, and how
-high?), answer quality judged against the sources, how often the self-check
-agrees with a human, and cost and time per question. Then a README written for
-someone who has thirty seconds.
+`rag serve --demo` seeds an isolated in-memory index from two fictional
+documents. Ask an answerable question and one whose answer is missing, then
+inspect the cited excerpt. The wheel includes the demo interface and documents.
+
+## Step 5 — Evaluate against independent evidence
+
+The fixture author records the source file and exact sentence an answerable
+case should use. The evaluator checks what the assistant retrieved, answered,
+and cited. Other questions exercise abstention, including requests for a
+detail absent from an otherwise relevant document.
+
+`rag evaluate --output evaluation.json` records each case result and the
+hashes needed to compare runs. Read the near-topic failures in the
+[fixture guide](src/rag_assistant/evaluation_data/v1/README.md) to see how an
+answer can have a valid citation and still miss the question.
+
+Use `--backend claude` or `--backend agent` with `--allow-network` to compare a
+configured Claude model on the same corpus. When a source supports a
+paraphrase that fails the literal score, record that distinction in your review.

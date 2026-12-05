@@ -11,6 +11,12 @@ chat and Docker.
 
 ### Added
 
+- An isolated fictional chat workspace (`rag serve --demo`) that needs no API
+  key or model download. The Docker Compose `demo` profile starts the same
+  workspace on port 8001 without a persistent database.
+- A versioned fictional evaluation suite (`rag evaluate`) with per-case
+  scoring for answers, expected sources, exact citations, quote support, and
+  abstention. Reports identify their inputs with hashes.
 - A web chat (`rag serve`, then open http://localhost:8000). It streams each
   answer as server-sent events: the agent's steps as it takes them, then the
   answer with numbered sources. Selecting a citation shows the exact quote and

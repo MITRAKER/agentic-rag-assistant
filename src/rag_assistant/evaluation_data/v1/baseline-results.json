@@ -1,0 +1,492 @@
+{
+  "backend": "extractive",
+  "cases": [
+    {
+      "abstention_correct": null,
+      "answer": "The Quillwood returns window is 21 calendar days.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "The Quillwood returns window is 21 calendar days.",
+          "source": "returns.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a01-returns-window",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "What is the Quillwood returns window?",
+      "retrieved_sources": [
+        "returns.md",
+        "support.md",
+        "retention.md",
+        "dispatch.md",
+        "catalog.md"
+      ]
+    },
+    {
+      "abstention_correct": null,
+      "answer": "A returned item must include the original receipt.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "A returned item must include the original receipt.",
+          "source": "returns.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a02-return-receipt",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "Which receipt accompanies a returned item?",
+      "retrieved_sources": [
+        "returns.md",
+        "support.md",
+        "retention.md",
+        "dispatch.md",
+        "catalog.md"
+      ]
+    },
+    {
+      "abstention_correct": null,
+      "answer": "Invoices are payable within 14 calendar days.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "Invoices are payable within 14 calendar days.",
+          "source": "billing.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a03-invoice-terms",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "When are invoices payable?",
+      "retrieved_sources": [
+        "billing.md",
+        "support.md",
+        "returns.md",
+        "retention.md",
+        "dispatch.md"
+      ]
+    },
+    {
+      "abstention_correct": null,
+      "answer": "Payment methods include bank transfer and credit card.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "Payment methods include bank transfer and credit card.",
+          "source": "billing.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a04-payment-methods",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "Which payment methods are accepted?",
+      "retrieved_sources": [
+        "billing.md",
+        "support.md",
+        "returns.md",
+        "retention.md",
+        "dispatch.md"
+      ]
+    },
+    {
+      "abstention_correct": null,
+      "answer": "Parcel dispatch happens on weekdays. Tracked shipping costs $6.50 per parcel.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "Parcel dispatch happens on weekdays.",
+          "source": "dispatch.md",
+          "valid": true
+        },
+        {
+          "quote": "Tracked shipping costs $6.50 per parcel.",
+          "source": "dispatch.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a05-parcel-terms",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "Describe parcel dispatch timing and tracked shipping costs.",
+      "retrieved_sources": [
+        "dispatch.md",
+        "catalog.md",
+        "returns.md",
+        "support.md",
+        "retention.md"
+      ]
+    },
+    {
+      "abstention_correct": null,
+      "answer": "The support desk opens at 09:00 UTC. The priority support channel is email.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "The support desk opens at 09:00 UTC.",
+          "source": "support.md",
+          "valid": true
+        },
+        {
+          "quote": "The priority support channel is email.",
+          "source": "support.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a06-support-terms",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "What are support desk hours and the priority support channel?",
+      "retrieved_sources": [
+        "support.md",
+        "returns.md",
+        "retention.md",
+        "dispatch.md",
+        "catalog.md"
+      ]
+    },
+    {
+      "abstention_correct": null,
+      "answer": "Audit logs are retained for 45 days.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "Audit logs are retained for 45 days.",
+          "source": "retention.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a07-audit-retention",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "What does the audit retention policy say?",
+      "retrieved_sources": [
+        "retention.md",
+        "returns.md",
+        "billing.md",
+        "dispatch.md",
+        "support.md"
+      ]
+    },
+    {
+      "abstention_correct": null,
+      "answer": "The fictional Cedar model has a maximum capacity of 12 liters. The fictional Birch model weighs 8 kilograms.",
+      "answer_exact_match": true,
+      "answerable": true,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [
+        {
+          "quote": "The fictional Cedar model has a maximum capacity of 12 liters.",
+          "source": "catalog.md",
+          "valid": true
+        },
+        {
+          "quote": "The fictional Birch model weighs 8 kilograms.",
+          "source": "catalog.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 1,
+      "expected_sources_total": 1,
+      "id": "a08-product-facts",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "Describe the Cedar capacity and Birch weight.",
+      "retrieved_sources": [
+        "catalog.md",
+        "support.md",
+        "returns.md",
+        "retention.md",
+        "dispatch.md"
+      ]
+    },
+    {
+      "abstention_correct": true,
+      "answer": "The retrieved passages don't seem to answer this question.",
+      "answer_exact_match": null,
+      "answerable": false,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [],
+      "error": null,
+      "expected_sources_found": 0,
+      "expected_sources_total": 0,
+      "id": "u01-absent-topic",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": true,
+      "question": "What is the cancellation notice period?",
+      "retrieved_sources": [
+        "support.md",
+        "returns.md",
+        "retention.md",
+        "dispatch.md",
+        "catalog.md"
+      ]
+    },
+    {
+      "abstention_correct": false,
+      "answer": "The Quillwood returns window is 21 calendar days.",
+      "answer_exact_match": null,
+      "answerable": false,
+      "checker_verdict": null,
+      "citation_support_match": false,
+      "citations": [
+        {
+          "quote": "The Quillwood returns window is 21 calendar days.",
+          "source": "returns.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 0,
+      "expected_sources_total": 0,
+      "id": "u02-near-topic",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": false,
+      "question": "What is the Quillwood returns restocking fee?",
+      "retrieved_sources": [
+        "returns.md",
+        "support.md",
+        "retention.md",
+        "dispatch.md",
+        "catalog.md"
+      ]
+    },
+    {
+      "abstention_correct": false,
+      "answer": "The support desk opens at 09:00 UTC. The priority support channel is email.",
+      "answer_exact_match": null,
+      "answerable": false,
+      "checker_verdict": null,
+      "citation_support_match": false,
+      "citations": [
+        {
+          "quote": "The support desk opens at 09:00 UTC.",
+          "source": "support.md",
+          "valid": true
+        },
+        {
+          "quote": "The priority support channel is email.",
+          "source": "support.md",
+          "valid": true
+        }
+      ],
+      "error": null,
+      "expected_sources_found": 0,
+      "expected_sources_total": 0,
+      "id": "u03-missing-attribute",
+      "input_tokens": 0,
+      "model": "extractive",
+      "output_tokens": 0,
+      "passed": false,
+      "question": "What is the support desk telephone number?",
+      "retrieved_sources": [
+        "support.md",
+        "returns.md",
+        "retention.md",
+        "dispatch.md",
+        "catalog.md"
+      ]
+    },
+    {
+      "abstention_correct": true,
+      "answer": "I couldn't find anything relevant in your documents. Try rephrasing the question, or ingest documents that cover it.",
+      "answer_exact_match": null,
+      "answerable": false,
+      "checker_verdict": null,
+      "citation_support_match": true,
+      "citations": [],
+      "error": null,
+      "expected_sources_found": 0,
+      "expected_sources_total": 0,
+      "id": "u04-empty-collection",
+      "input_tokens": 0,
+      "model": null,
+      "output_tokens": 0,
+      "passed": true,
+      "question": "What is the Quillwood returns window?",
+      "retrieved_sources": []
+    }
+  ],
+  "cases_sha256": "9ce196d77ac3f35e67272799b5d0e00b70767b570731375a9264997f6b4c8edb",
+  "config": {
+    "agent_max_revisions": 1,
+    "agent_max_turns_per_attempt": 4,
+    "agent_tool_budget_per_tool_per_attempt": 2,
+    "answerer": "extractive",
+    "candidates": 20,
+    "checker_model": null,
+    "chunk_overlap": 120,
+    "chunk_size": 800,
+    "embedder": "hashing-384",
+    "external_model_calls": 0,
+    "fallbacks": false,
+    "hard_wall_clock_deadline": false,
+    "max_provider_model_requests_per_case": 0,
+    "max_sentences": 3,
+    "min_score": 0.0,
+    "provider_max_output_tokens": 2048,
+    "provider_max_retries": 0,
+    "provider_timeout_seconds": null,
+    "pypi": false,
+    "requested_model": null,
+    "reranker": "lexical",
+    "store": "fresh in-memory per case",
+    "top_k": 5,
+    "web": false
+  },
+  "corpus_sha256": {
+    "billing.md": "ec2b0f636655f0bea59fd17d8761d307e9f5abcd16527297db374b947ee5f822",
+    "catalog.md": "fc5ff33dd4b788aedbf608c7cd656b74d171af1208882e066660b07b578cc37f",
+    "dispatch.md": "dd3ca073565846e203cd0fc950e76c1a9f7da187369408081c77ae86e05a291b",
+    "retention.md": "062f39010a46b745676049abb1bd57a4f0ebc7b28aeeee96896defbb06e36d0f",
+    "returns.md": "25c637d9f1b0d2b1d8551bf5f8ad2b45be6403869caa90af302e0aefbfe14bda",
+    "support.md": "10d1cb948f6400b4d754eae017b9e45f113c3af5c6a377bc3c65e51d2f477c68"
+  },
+  "environment": {
+    "pydantic": "2.14.4",
+    "python": "3.13.17",
+    "qdrant-client": "1.20.0"
+  },
+  "implementation_sha256": {
+    "__init__.py": "fbbb94a8b6fd28e978c2a4ccbc0c71ab74ed43e4179ff6264c918d203ad0978f",
+    "agent/__init__.py": "f22cc9c6fe0dc9723c7ac811bf111c997dc6bcde407bcc4a54273df524b07e37",
+    "agent/check.py": "4609a7054d8fa36b81f566f8b632b3fe44cfdea55a91f12c796f951f4ef0cdff",
+    "agent/evidence.py": "066542d8a78a50dc0060757bd3500c9b3bd0909d680ce5a06f59662a0bf5c65e",
+    "agent/loop.py": "224067326c9ebb2509b1061312d681841c060ac3fdfda707641333ccec68f486",
+    "agent/tools.py": "32891d22e09d8e35ffeb30e3f7ecd75849ebbd358bdc41e9cc0b9eb3014654e8",
+    "answering/__init__.py": "daf34bb69563740d78f41dce780e361c20a4b38310a4a70f840205d94f34e9fb",
+    "answering/claude.py": "8cecb4213e928f115c9c992a37d872c9e1340ba494b9cff5e5c17e39f31ff84b",
+    "answering/extractive.py": "5c14e6cf2efa7085f279ff791467bc73d31d68256cbfa419c4296ee510d1d05d",
+    "answering/pipeline.py": "0a30915b4b0d3b7c02ec89580757c21182ee0ec270f422d37faba938511c9316",
+    "answering/types.py": "7214518dd0a289cd595063e4f88f99e654bcd7ad39f1edb4499f32a0eef55cc4",
+    "cli.py": "d7cc30af3ea3107fe6a009b88b80a125fbbe332ceea4a89c1a770032e9518e33",
+    "config.py": "82ff9786d924ef4fa73877d9a3c9c9a05c13c9f16a0b76bf213df8ded4516211",
+    "embeddings.py": "5207f7872ecd81e5fccfa4553f9626919d7e6403622ef868e45ecba69869a188",
+    "evaluate.py": "f7cc02f212a411a6fd727aa2a1881cfedfe960cbde52842792d59d509782deaf",
+    "evaluation_backends.py": "db0f86691be3733fde1a8646123df4e27092e71e3ef4d755ff655f4cdf1e9208",
+    "ingestion/__init__.py": "aa6b076f5bd3c58804a475d2cbcca29ad251d3cf494b5901f24ff3005a706207",
+    "ingestion/chunking.py": "3d81cfd159c2595b83feb1d7c381b0b6561c347f9822857b6e7d9c50b0d977f8",
+    "ingestion/loaders.py": "b944e09e77f05c3d5511137882ce83aff3333016aa6b016861063b0c76d26aca",
+    "ingestion/pipeline.py": "ebc16a4c82f77b59cc3aea18785ca98f6ff3a273e3f16acb524955ce2145bdc5",
+    "retrieval.py": "32a1654d1331c856d74801b65f2c2af5ada76f229bd50540880a32e8c3402936",
+    "text.py": "b550c2ba2eab904350ce99a1c775af5022cbd18c01ea49726979505fbe268c98",
+    "vectorstore.py": "b143fc6b5d553415148acc689ddcc9c5e35647a2d299655aaefeee68a64e1165",
+    "web.py": "1c7c60454d38f5eaa1ed8a748105ad18522e5d625313602dc3b4a023eb3b2400"
+  },
+  "limitations": [
+    "Selected fictional development cases; no held-out or live provider claim.",
+    "Hashing and lexical extraction do not measure semantic model quality.",
+    "Sentence match ignores whitespace and sentence order, but rejects extra facts.",
+    "Citation validity checks provenance, not semantic entailment.",
+    "Scripted agent contract tests are separate from these pipeline measurements.",
+    "Exact matching can reject correct provider paraphrases; manual review is required.",
+    "Reported agent tokens exclude checker tokens; no cost estimate is computed.",
+    "Provider errors retain unknown usage; SDK timeout is not a hard wall-clock limit."
+  ],
+  "manual_review_required": false,
+  "metrics": {
+    "abstention": {
+      "denominator": 4,
+      "numerator": 2,
+      "rate": 0.5
+    },
+    "answer_exact_match": {
+      "denominator": 8,
+      "numerator": 8,
+      "rate": 1.0
+    },
+    "citation_support_match": {
+      "denominator": 8,
+      "numerator": 8,
+      "rate": 1.0
+    },
+    "citation_validity": {
+      "denominator": 14,
+      "numerator": 14,
+      "rate": 1.0
+    },
+    "end_to_end": {
+      "denominator": 12,
+      "numerator": 10,
+      "rate": 0.8333333333333334
+    },
+    "retrieval_source_recall": {
+      "denominator": 8,
+      "numerator": 8,
+      "rate": 1.0
+    }
+  },
+  "mode": "offline pipeline baseline",
+  "passed": false,
+  "schema_version": "rag-offline-evaluation-v1",
+  "suite_version": "synthetic-v1"
+}
