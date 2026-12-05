@@ -39,6 +39,7 @@ dependencies = [
 # the command-line tool installs without a web server it doesn't use.
 web = [
     "fastapi>=0.165",
+    "opentelemetry-api<1.46",  # Keep until FastAPI migrates its deprecated _logs import.
     "uvicorn>=0.55",
 ]
 # Development tools are pinned to exact versions so every machine and CI run

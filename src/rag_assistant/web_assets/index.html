@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Agentic RAG Assistant</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#question">Skip to question</a>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="identity">
+          <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <path d="M6 6h8l3 3h9v17h-9l-3-3H6V6Z" />
+            <path d="M14 6v17M10 12h4M10 16h4M18 14h4M18 18h4" />
+          </svg>
+          <div>
+            <h1>Agentic RAG Assistant</h1>
+            <p>Ask your documents. Check the evidence.</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span class="connection" id="connection" role="status">Connecting</span>
+          <button class="quiet-button" id="retry-status" type="button" hidden>Reconnect</button>
+          <button class="quiet-button" id="clear-chat" type="button" disabled>Clear chat</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="conversation" aria-label="Document questions">
+          <div class="collection-bar">
+            <div><span class="collection-label">Document collection</span><span id="collection-detail">Loading index details…</span></div>
+            <span class="demo-label" id="demo-label" hidden>Fictional demo</span>
+          </div>
+
+          <div class="thread" id="thread" tabindex="-1" aria-label="Conversation history">
+            <div class="welcome" id="welcome">
+              <div class="welcome-symbol" aria-hidden="true">
+                <svg viewBox="0 0 48 48" fill="none"><path d="M12 8h17l7 7v25H12V8Z" /><path d="M28 8v9h8M18 24h12M18 30h8" /></svg>
+              </div>
+              <h2>A good answer starts<br />with a source.</h2>
+              <p>Ask about your indexed documents. Open a citation to read the passages behind an answer.</p>
+              <div class="suggestions" id="suggestions" hidden>
+                <p class="suggestions-label">Try the fictional Quillwood collection</p>
+                <button class="suggestion" type="button" data-question="What is the Quillwood returns window?">What is the Quillwood returns window?<svg viewBox="0 0 20 20" aria-hidden="true" fill="none"><path d="M4 10h12M11 5l5 5-5 5" /></svg></button>
+                <button class="suggestion" type="button" data-question="What is the cancellation notice period?">What is the cancellation notice period?<svg viewBox="0 0 20 20" aria-hidden="true" fill="none"><path d="M4 10h12M11 5l5 5-5 5" /></svg></button>
+                <p class="suggestions-note">One answer has document evidence. The other asks for information the collection does not contain.</p>
+              </div>
+            </div>
+            <div class="messages" id="messages"></div>
+          </div>
+
+          <div class="composer-area">
+            <p class="service-error" id="service-error" role="alert" hidden></p>
+            <form class="composer" id="ask-form">
+              <label class="question-label" for="question">Your question</label>
+              <textarea id="question" name="question" rows="3" maxlength="4000" placeholder="What would you like to know?" aria-describedby="question-help mode-help" required disabled></textarea>
+              <div class="composer-controls">
+                <fieldset class="mode-picker">
+                  <legend class="sr-only">Answer mode</legend>
+                  <label class="mode-option"><input type="radio" name="mode" value="pipeline" checked /><span id="pipeline-label">Pipeline</span></label>
+                  <label class="mode-option" id="agent-option"><input type="radio" name="mode" value="agent" id="agent-mode" disabled /><span>Agent</span></label>
+                </fieldset>
+                <div class="submit-actions">
+                  <button class="quiet-button" id="cancel-request" type="button" hidden>Cancel</button>
+                  <button class="primary-button" id="ask-button" type="submit" disabled>Ask question<svg viewBox="0 0 20 20" aria-hidden="true" fill="none"><path d="M10 16V4M5 9l5-5 5 5" /></svg></button>
+                </div>
+              </div>
+            </form>
+            <div class="composer-help"><p id="question-help">Each question runs its own retrieval. Chat history is not sent.</p><p id="mode-help">Checking available modes…</p></div>
+          </div>
+        </section>
+
+        <aside class="evidence-column" id="evidence-desktop" aria-label="Answer evidence">
+          <section class="source-panel" id="source-panel">
+            <div class="evidence-header"><div><h2 id="evidence-title">Sources &amp; evidence</h2><p id="evidence-description">Inspect an answer’s supporting passages.</p></div><button class="quiet-button close-sources" id="close-sources" type="button">Close</button></div>
+            <div class="evidence-content" id="evidence-content"><div class="evidence-empty"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M9 5h14v22H9V5ZM13 11h6M13 16h6M13 21h4" /></svg><h3>Keep the source in view.</h3><p>Citations will appear here after your first answer. You can inspect the document, location, and quoted text.</p><p class="evidence-footnote">A citation is a starting point for checking a claim. Read the passage before relying on the answer.</p></div></div>
+          </section>
+        </aside>
+      </main>
+      <dialog class="evidence-dialog" id="evidence-dialog" aria-labelledby="evidence-title"></dialog>
+      <p class="sr-only" id="announcement" role="status" aria-live="polite"></p>
+    </div>
+    <noscript><p class="no-script">Enable JavaScript to ask questions and inspect sources in this local workspace.</p></noscript>
+  </body>
+</html>

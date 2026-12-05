@@ -115,7 +115,9 @@ def test_every_response_has_the_security_headers_error_pages_too(assistant):
 
 
 def test_the_page_builds_answers_without_innerhtml():
-    script = (Path(__file__).parent.parent / "src/rag_assistant/web/static/app.js").read_text()
+    script = (Path(__file__).parent.parent / "src/rag_assistant/web/static/app.js").read_text(
+        encoding="utf-8"
+    )
     assert "innerHTML" not in script.replace("never innerHTML", "")
     assert "insertAdjacentHTML" not in script
     assert "eval(" not in script
