@@ -11,7 +11,7 @@ receipt is retained separately; manifest hashes identify the exact case set.
 Run from an installed checkout:
 
 ```bash
-python -m rag_assistant.evaluate --output artifacts/offline-evaluation.json
+rag evaluate --output artifacts/offline-evaluation.json
 ```
 
 Optional `--cases cases.json --corpus path/to/markdown` selects a local suite.
@@ -55,14 +55,27 @@ Scripted agent tests (tool limits, native citation parsing and checker/revision
 control flow) remain a separate test suite. Neither those tests nor this offline
 baseline measures live Claude tool choice, semantic quality or hallucination rates.
 
+## The baseline in CI
+
+`baseline-results.json` is the report of the finalized development run above.
+`rag evaluate --baseline src/rag_assistant/evaluation_data/v1/baseline-results.json`
+compares a new run with it and exits with **1** only when something got worse:
+a case that passed in the baseline fails, or a measure's rate drops. Failures
+the baseline already has, such as the two above, don't fail it, so CI runs this
+comparison on every pull request. A baseline made from other cases, documents,
+backend or settings is refused with exit status **2**, because the difference
+would not come from the code. When a change improves the results, save the run
+over the baseline with `--output` and commit it in the same pull request, so the
+reviewer sees the evidence next to the change.
+
 ## Optional provider comparison
 
 These commands can spend API credits and require an explicit `ANTHROPIC_API_KEY`
 in the environment or application `.env` file. They are never invoked by default:
 
 ```bash
-python -m rag_assistant.evaluate --backend claude --allow-network --output artifacts/claude.json
-python -m rag_assistant.evaluate --backend agent --allow-network --output artifacts/agent.json
+rag evaluate --backend claude --allow-network --output artifacts/claude.json
+rag evaluate --backend agent --allow-network --output artifacts/agent.json
 ```
 
 Provider mode uses the **same corpus, questions, expected facts, hashing embeddings

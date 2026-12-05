@@ -6,11 +6,23 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
-Steps 3 and 4 of [LEARNING.md](LEARNING.md): the agentic layer, then a web
-chat and Docker.
+Steps 3 to 5 of [LEARNING.md](LEARNING.md): the agentic layer, a web chat and
+Docker, then evaluation and an offline demo.
 
 ### Added
 
+- `rag evaluate --baseline FILE` compares a run with a saved report and fails
+  only when something got worse: a case that passed now fails, or a measure's
+  rate drops. Known failures don't fail it, and a baseline from other cases,
+  documents, backend or settings is refused (exit status 2). A new CI job runs
+  the suite offline against the committed baseline on every pull request, puts
+  the table on the run page and keeps the report as an artifact.
+- `rag evaluate` prints a summary a person can read: each measure as a
+  fraction, then every failed case with its question and what came back.
+- Step 5 of LEARNING.md: why and how the answers are measured, what the two
+  known failures teach, and how a baseline guards the main branch.
+- A README written for someone with thirty seconds: what it does, a real
+  screenshot in light and dark, the evaluation's results, and how it was built.
 - An isolated fictional chat workspace (`rag serve --demo`) that needs no API
   key or model download. The Docker Compose `demo` profile starts the same
   workspace on port 8001 without a persistent database.
@@ -85,6 +97,12 @@ chat and Docker.
   of sources) instead of a vector store, `top_k` and `min_score`, and
   `rag_assistant.answering.retrieve()` is replaced by
   `rag_assistant.retrieval.Retriever`.
+- `rag evaluate` writes the JSON report only with `--output`, and prints the
+  summary instead. `python -m rag_assistant.evaluate`, which repeated
+  `rag evaluate` with slightly different options, is removed.
+- Dependabot no longer proposes a new Python minor version for the Docker
+  image (it proposed 3.15, which onnxruntime doesn't support yet); patch
+  releases still come automatically.
 
 ### Fixed
 

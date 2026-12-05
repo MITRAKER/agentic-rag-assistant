@@ -10,58 +10,178 @@
 [![NASA/JPL Power of Ten](https://img.shields.io/badge/NASA%2FJPL-Power%20of%20Ten-orange)](LEARNING.md#engineering-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-An assistant that answers questions from your own documents, decides where to
-search (documents, web or APIs), checks that its answer is supported, and cites
-its sources.
+**Ask questions about your own documents and get answers that quote the exact
+sentence they rely on.** An agent decides where to look (your documents, the
+web or the PyPI API), a second model checks each statement against the
+passages it cites, and a web chat shows every step as it happens. It runs on
+your own machine: offline without an API key, or with Claude.
 
-> 📚 **Learning this?** [`LEARNING.md`](LEARNING.md) explains every step: what
-> was built, why, and the concepts behind it, with exercises.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
+  <img src="docs/images/chat-light.png" width="880" alt="The chat answering 'How does Qdrant find similar vectors quickly?' in three sentences, each with a citation number. The third citation is open and shows the exact sentence it quotes from vector-databases.md, which is listed below as the source.">
+</picture>
 
-## Status
+<sub>A real screenshot of `rag serve` in offline mode: the answer is made of
+sentences taken from the retrieved passages, so no API key was needed.</sub>
 
-- [x] **Step 1: Ingestion.** Load PDF, Markdown, text and HTML; recursive chunking with sentence-aligned overlap; local embeddings; Qdrant storage; idempotent re-ingest
-- [x] **Step 2: Answers with citations.** Claude with native `search_result` citations (sentence-level quotes), refusal and fallback handling, an offline extractive baseline, `rag ask`
-- [x] **Engineering standards.** CI/CD on GitHub Actions, the NASA/JPL Power of Ten rules adapted to Python, strict typing, security scanning, release automation
-- [x] **Step 3: Agentic layer.** `rag ask --agent`: Claude chooses its sources (your documents, the web, the PyPI API) in a bounded tool loop; a cross-encoder reranks retrieved chunks; a second model checks the answer against its citations and asks for a revision when it isn't supported
-- [x] **Step 4: Chat UI and Docker.** `rag serve`: a web chat that streams the agent's steps as it works and shows the exact quote behind each citation, defended against cross-site requests, DNS rebinding, XSS and oversized requests, and it stops an agent no one is waiting for; a two-stage, non-root Docker image and a compose file that runs it next to a Qdrant server, both smoke-tested in CI
-- [x] **Step 5: Evaluation.** Score a versioned fictional corpus against independently written expected answers, citations, and abstentions.
+> 📚 **Learning this?** [`LEARNING.md`](LEARNING.md) explains how every part was
+> built, step by step: what, why, the concepts behind it, and exercises.
+
+## Highlights
+
+- **Answers you can check.** The retrieved passages go to Claude with native
+  citations turned on, so each statement points to the exact sentence it came
+  from. Select a number in the chat to read that quote.
+- **An agent with hard limits.** In agent mode, Claude chooses where to look
+  for each question: your documents, live package data on PyPI, or the web.
+  Every loop has a bound (8 replies and 4 uses of each tool per attempt, one
+  revision), following NASA/JPL's Power of Ten rule 2.
+- **A self-check.** A second, smaller model reads each statement next to the
+  passages it cites. A statement they don't support goes back to Claude for
+  one revision.
+- **Two-stage retrieval.** Local embeddings (bge-small) fetch 20 candidates
+  from Qdrant, and a cross-encoder reads each one next to the question to keep
+  the best 5.
+- **Measured, and guarded in CI.** `rag evaluate` scores the answers to 12
+  questions against expected answers written by hand. Every pull request is
+  compared with the saved baseline, and one that makes the answers worse
+  fails.
+- **A chat that defends itself.** Any web page you open can reach a server on
+  your machine, so the chat refuses cross-site requests, DNS rebinding and
+  oversized bodies, shows all text as text under a strict Content-Security-
+  Policy, and stops an agent once no one is waiting for its answer.
+- **Built like production code.** 350 tests run offline in about 15 seconds
+  with 98% branch coverage. Strict typing, linting, security scanning, a
+  Power of Ten rule checker, and a non-root, read-only Docker image that CI
+  builds and starts on every pull request.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph once ["Ingest, once"]
+        files["PDF, Markdown,<br/>text, HTML"] --> chunks["Chunks of about<br/>800 characters"]
+        chunks --> embed["Local embeddings<br/>(bge-small)"] --> qdrant[("Qdrant")]
+    end
+    subgraph each ["Every question"]
+        question["Question"] --> search["Vector search:<br/>20 candidates"]
+        search --> rerank["Cross-encoder:<br/>the best 5"] --> claude["Claude,<br/>citations on"]
+        claude --> answer["Answer with<br/>exact quotes"]
+    end
+    qdrant --> search
+```
+
+In agent mode (`rag ask --agent`, or the Agent box in the chat), Claude runs
+the search itself, as often as it needs to, within the limits above:
+
+```mermaid
+flowchart LR
+    question["Question"] --> claude{"Claude decides<br/>where to look"}
+    claude -- search_documents --> docs["Your documents"]
+    claude -- lookup_python_package --> pypi["PyPI API"]
+    claude -- "web_search, web_fetch" --> web["The web"]
+    docs & pypi & web --> claude
+    claude -- "answer with citations" --> check{"Self-check by<br/>a second model"}
+    check -- supported --> done["Answer"]
+    check -- "statements not supported" --> claude
+```
+
+Tool results reach Claude framed as data, not instructions, and web fetch may
+open only links that came from you or from a web search, never links planted
+in a document.
+
+## Evaluation
+
+```text
+$ rag evaluate --baseline src/rag_assistant/evaluation_data/v1/baseline-results.json
+Evaluation synthetic-v1: 12 cases, extractive answers, hashing-384 embeddings, lexical reranker
+
+  Measure                       Now   Baseline
+  Cases passed                10/12      10/12
+  Exact answers                 8/8        8/8
+  Expected sources found        8/8        8/8
+  Expected citations            8/8        8/8
+  Quotes found in source      14/14      14/14
+  Correct abstentions           2/4        2/4
+
+Failed cases:
+  u02-near-topic (failing in the baseline too): What is the Quillwood returns restocking fee?
+      answered: The Quillwood returns window is 21 calendar days.
+  u03-missing-attribute (failing in the baseline too): What is the support desk telephone number?
+      answered: The support desk opens at 09:00 UTC. The priority support channel is email.
+
+No regressions against the baseline.
+```
+
+The suite has six short documents about a fictional company and 12
+questions. For each of the eight answerable questions, the expected sentence
+and the file it's in were written by hand, never taken from the system's
+output. The other four have no answer in the documents, and the right reply
+is to say so and cite nothing.
+
+| Measure | What it checks |
+|---------|----------------|
+| Exact answers | The answer is exactly the expected sentences (order and spacing aside) |
+| Expected sources found | The file that holds the answer was retrieved |
+| Expected citations | The answer cites exactly the expected sentences, in the expected file |
+| Quotes found in source | Each quote appears word for word in the passage it cites |
+| Correct abstentions | When the documents don't say, the answer says so and cites nothing |
+
+The two failures are kept on purpose, because they show a real limit. Asked
+for a restocking fee or a phone number that the documents never mention, the
+offline answerer quotes the closest related sentence instead of saying it
+doesn't know: matching words can't tell a related fact from an answer. Making
+it pass these two questions would only teach it these two questions, so it's
+left as it is and measured. [Step 5 of LEARNING.md](LEARNING.md#step-5-evaluation-and-an-offline-demo)
+explains this and the rest of the design.
+
+In CI, the suite runs offline on every pull request and is compared with the
+committed baseline: a case that passed and now fails, or any measure that goes
+down, fails the check. `rag evaluate --backend claude --allow-network` (or
+`--backend agent`) runs the same questions through Claude, which makes paid
+API calls; no Claude run is recorded in the repository yet. The
+[fixture guide](src/rag_assistant/evaluation_data/v1/README.md) has the
+details. This is a small development suite, not a benchmark.
 
 ## Quick start
 
 Needs Python 3.11 or newer.
 
 ```bash
+git clone https://github.com/MITRAKER/agentic-rag-assistant
+cd agentic-rag-assistant
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[web]"
+```
 
-rag ingest data/sample                 # first run downloads the embedding model (~130 MB)
+**Try it in a minute, offline:** `rag serve --demo` opens a small workspace
+about a fictional company at http://127.0.0.1:8000. It needs no API key and
+downloads nothing. Ask the suggested questions, including one the documents
+can't answer, and open a citation to see its quote.
+
+**With your own documents:**
+
+```bash
+rag ingest data/sample                   # first run downloads the embedding model (~130 MB)
 rag search "what is cosine similarity?"  # reranked (~80 MB model, once); --no-rerank to compare
+RAG_LLM=extractive rag ask "How does Qdrant find similar vectors quickly?"   # offline, no API key
 
-export ANTHROPIC_API_KEY=sk-ant-...    # or put it in .env
+export ANTHROPIC_API_KEY=sk-ant-...      # or put it in .env
 rag ask "How does Qdrant find similar vectors quickly?" -v
 rag ask --agent "Which Qdrant index do my notes describe, and what is the latest qdrant-client?" -v
-RAG_LLM=extractive rag ask "..."       # offline, no API key needed
-rag serve                              # the web chat, on http://localhost:8000
-
+rag serve                                # the chat, on http://localhost:8000
 rag stats
-pytest                                 # runs offline in a few seconds
 ```
+
+**To work on it:** `pip install -e ".[dev]"`, then `pytest` (offline) or
+`make check` to run what CI runs.
 
 Settings are environment variables; see [`.env.example`](.env.example). An
 invalid value (for example `RAG_TOP_K=0`) stops the program with a message
-naming the variable.
-
-### Try the offline demo
-
-`rag serve --demo` opens the fictional Quillwood workspace at
-http://127.0.0.1:8000. It loads two packaged documents into a fresh in-memory
-index and uses hashing embeddings, lexical reranking, and extractive answers.
-Try the suggested returns and cancellation questions, then open a citation
-to inspect its exact quote. The demo runs without API keys or model downloads.
-
-The embedded database (`RAG_QDRANT_PATH`) can be opened by one program at a
-time, so ingest before you start `rag serve`, or stop it first. With a Qdrant
-server (`RAG_QDRANT_URL`, or Docker below) both can run at once.
+naming the variable. The embedded database (`RAG_QDRANT_PATH`) can be opened by
+one program at a time, so ingest before you start `rag serve`, or stop it
+first. With a Qdrant server (`RAG_QDRANT_URL`, or Docker below) both can run
+at once.
 
 ## Run it with Docker
 
@@ -80,26 +200,8 @@ into a volume, so it takes a minute or two. The chat is published on
 127.0.0.1 only, Qdrant isn't published at all, and the app runs as an
 ordinary user with a read-only filesystem.
 
-Run `docker compose --profile demo up --build --wait demo` to open the same
-offline workspace at http://127.0.0.1:8001. The demo uses the existing image
-and starts without the persistent Qdrant service.
-
-## Evaluation
-
-```bash
-rag evaluate --output evaluation.json
-```
-
-The bundled fictional cases score expected sentences, source recall, citation
-coverage, quote support, and abstention. The report records case and corpus
-hashes. An exit code of 1 indicates at least one failed case, and 2 indicates an
-invalid run. The published baseline includes near-topic failures.
-
-For an optional Claude comparison on the same fixtures, use
-`rag evaluate --backend claude --allow-network` or
-`rag evaluate --backend agent --allow-network`. These modes use the configured
-Anthropic account and can incur usage charges. The evaluation agent uses
-document search only. See the [fixture guide](src/rag_assistant/evaluation_data/v1/README.md).
+`docker compose --profile demo up --build --wait demo` starts the offline demo
+instead, at http://127.0.0.1:8001, without Qdrant.
 
 ## What leaves your machine
 
@@ -111,39 +213,6 @@ document search only. See the [fixture guide](src/rag_assistant/evaluation_data/
 - The first run downloads the embedding and reranking models from Hugging Face.
 - The usage telemetry that onnxruntime and the Qdrant server switch on by
   default is off.
-
-## Architecture (so far)
-
-```
-INDEXING   files ─► loaders ─► recursive chunker ─► embedder (bge-small) ─► Qdrant
-                                                                              │
-RETRIEVAL  query ─► embed ─► vector search, 20 candidates ◄───────────────────┘
-                 ─► cross-encoder reranker ─► the best top-k chunks
-
-PIPELINE   rag ask "question" ─► retrieval ─► Claude, citations on ─► answer + [n]
-
-WEB        browser ─► rag serve (FastAPI) ─► the pipeline or the agent, on a worker thread
-                   ◄─ server-sent events: each step as it happens, then the answer and sources
-
-AGENT      rag ask --agent "question"
-                │
-                ▼
-             Claude ◄──────────── tool results ─────────────┐
-                │                                           │
-                ├─ asks for a tool ─► search_documents ─────┤  (the retrieval above)
-                │                     lookup_python_package ┤  (the PyPI API)
-                │                     web_search, web_fetch ┘  (Anthropic runs these)
-                │
-                ▼ answers, with citations
-             self-check: a second model reads each statement next to its passages
-                ├─ supported ─► done
-                └─ not supported ─► the flagged statements go back to Claude, which revises
-
-           Limits per attempt: RAG_AGENT_MAX_TURNS replies, RAG_AGENT_TOOL_BUDGET uses of each tool
-```
-
-The pipeline always retrieves once and answers. The agent decides for itself
-where to look, and how often, within hard limits.
 
 ## Quality and engineering standards
 
@@ -157,24 +226,47 @@ on your machine before each commit:
 | Types | mypy in strict mode |
 | Safety rules | [NASA/JPL Power of Ten](LEARNING.md#engineering-standards), adapted to Python and checked by [`tools/power_of_ten.py`](tools/power_of_ten.py) |
 | Tests | pytest on Python 3.11, 3.12, 3.13 and 3.14; at least 90% branch coverage; any warning fails the run |
+| Answers | the evaluation suite, offline, compared with the committed baseline: answers that get worse fail the run |
 | Security | Bandit and CodeQL (Python, JavaScript and the workflows) for the code, pip-audit and Dependabot for the dependencies and images |
 | Packaging | the wheel is built, installed in a clean environment and used offline |
 | Container | hadolint; the image is built, started next to Qdrant with compose, and asked a question over HTTP, offline; it must run as an ordinary user on a read-only filesystem |
 | Releases | pushing a `vX.Y.Z` tag publishes a GitHub release with notes from [CHANGELOG.md](CHANGELOG.md) |
 
-`make check` runs everything locally. [CONTRIBUTING.md](CONTRIBUTING.md) has
-the details.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the details.
+
+## How it was built
+
+The project was built in five steps, and [LEARNING.md](LEARNING.md) has a
+lesson for each: what was built, why it was designed that way, and exercises.
+
+| Step | What it adds |
+|------|--------------|
+| [1. Ingestion](LEARNING.md#step-1-ingestion) | Loaders for PDF, Markdown, text and HTML; recursive chunking with sentence-aligned overlap; local embeddings; Qdrant; re-ingesting without duplicates |
+| [2. Answers with citations](LEARNING.md#step-2-answering-with-citations) | Claude with native `search_result` citations, refusal and fallback handling, the offline extractive answerer, `rag ask` |
+| [Engineering standards](LEARNING.md#engineering-standards) | CI/CD on GitHub Actions, the Power of Ten rules adapted to Python, strict typing, security scanning, release automation |
+| [3. The agentic layer](LEARNING.md#step-3-the-agentic-layer) | The bounded tool loop (documents, web, PyPI), the cross-encoder reranker, the self-check and its revision |
+| [4. A chat page and Docker](LEARNING.md#step-4-a-chat-page-and-docker) | `rag serve`: streamed steps, quotes behind citations, web security; a two-stage, non-root image and a compose file, both tested in CI |
+| [5. Evaluation and an offline demo](LEARNING.md#step-5-evaluation-and-an-offline-demo) | `rag evaluate`, its baseline and its CI check; `rag serve --demo` |
 
 ## Project layout
 
 ```
-src/rag_assistant/     the package: ingestion/, retrieval.py, answering/, agent/, web/, cli.py, ...
+src/rag_assistant/
+  ingestion/           loaders, the recursive chunker, the ingest pipeline
+  retrieval.py         vector search and the rerankers
+  answering/           Claude with citations, and the offline extractive answerer
+  agent/               the tool loop, the tools and the self-check
+  web/                 the chat: the FastAPI server, the stream, and the page (static/)
+  evaluate.py          the evaluation, with evaluation_data/ (questions, documents, baseline)
+  demo_web.py          the offline demo (rag serve --demo), with web_assets/ and demo_data/
+  cli.py               the rag command
 tests/                 pytest suite (offline: in-memory Qdrant, a scripted Claude API)
 tools/                 power_of_ten.py (rule checker), release_notes.py
 data/sample/           three small Markdown documents to try things on
+docs/images/           the screenshots in this README
 .github/               CI, CodeQL and release workflows, Dependabot, templates
 Dockerfile             the image: two stages, runs as an ordinary user
-compose.yaml           the chat next to a Qdrant server
+compose.yaml           the chat next to a Qdrant server, and the demo
 ```
 
 ## Tech stack
