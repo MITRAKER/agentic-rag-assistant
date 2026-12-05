@@ -14,15 +14,20 @@
 sentence they rely on.** An agent decides where to look (your documents, the
 web or the PyPI API), a second model checks each statement against the
 passages it cites, and a web chat shows every step as it happens. It runs on
-your own machine: offline without an API key, or with Claude.
+your own machine: offline without an API key (the answers are then sentences
+copied from your documents), or with Claude, which the agent and the
+self-check need.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
   <img src="docs/images/chat-light.png" width="880" alt="The chat answering 'How does Qdrant find similar vectors quickly?' in three sentences, each with a citation number. The third citation is open and shows the exact sentence it quotes from vector-databases.md, which is listed below as the source.">
 </picture>
 
-<sub>A real screenshot of `rag serve` in offline mode: the answer is made of
-sentences taken from the retrieved passages, so no API key was needed.</sub>
+<sub>A real screenshot of `rag serve` on the sample documents, fully offline:
+`RAG_EMBEDDER=hashing RAG_RERANKER=lexical RAG_LLM=extractive` (hashing
+embeddings, the lexical reranker, and answers made of sentences taken from the
+retrieved passages), so no API key and no model download. `RAG_LLM=extractive`
+alone keeps the real embedding model and the cross-encoder.</sub>
 
 > 📚 **Learning this?** [`LEARNING.md`](LEARNING.md) explains how every part was
 > built, step by step: what, why, the concepts behind it, and exercises.
@@ -36,21 +41,22 @@ sentences taken from the retrieved passages, so no API key was needed.</sub>
   for each question: your documents, live package data on PyPI, or the web.
   Every loop has a bound (8 replies and 4 uses of each tool per attempt, one
   revision), following NASA/JPL's Power of Ten rule 2.
-- **A self-check.** A second, smaller model reads each statement next to the
-  passages it cites. A statement they don't support goes back to Claude for
-  one revision.
+- **A self-check.** In agent mode, a second, smaller model reads each
+  statement next to the passages it cites. A statement they don't support goes
+  back to Claude for one revision.
 - **Two-stage retrieval.** Local embeddings (bge-small) fetch 20 candidates
   from Qdrant, and a cross-encoder reads each one next to the question to keep
   the best 5.
-- **Measured, and guarded in CI.** `rag evaluate` scores the answers to 12
-  questions against expected answers written by hand. Every pull request is
-  compared with the saved baseline, and one that makes the answers worse
+- **Measured, and guarded in CI.** `rag evaluate` scores the offline pipeline
+  (hashing embeddings, the lexical reranker and extractive answers) on 12
+  questions whose answers were written by hand. Every pull request is
+  compared with the saved baseline, and one that makes these answers worse
   fails.
 - **A chat that defends itself.** Any web page you open can reach a server on
   your machine, so the chat refuses cross-site requests, DNS rebinding and
   oversized bodies, shows all text as text under a strict Content-Security-
   Policy, and stops an agent once no one is waiting for its answer.
-- **Built like production code.** 350 tests run offline in about 15 seconds
+- **Built like production code.** 369 tests run offline in about 20 seconds
   with 98% branch coverage. Strict typing, linting, security scanning, a
   Power of Ten rule checker, and a non-root, read-only Docker image that CI
   builds and starts on every pull request.
@@ -113,19 +119,28 @@ Failed cases:
 No regressions against the baseline.
 ```
 
-The suite has six short documents about a fictional company and 12
+The suite has six two-sentence documents about a fictional company and 12
 questions. For each of the eight answerable questions, the expected sentence
 and the file it's in were written by hand, never taken from the system's
-output. The other four have no answer in the documents, and the right reply
-is to say so and cite nothing.
+output. Of the other four, three ask for something the documents don't say
+and one runs against an empty collection: the right reply is to say so and
+cite nothing.
 
 | Measure | What it checks |
 |---------|----------------|
+| Cases passed | An answerable case needs the exact answer, the expected citations, every quote found in its source and the expected source retrieved; an unanswerable one needs a correct abstention. A case that ends in an error fails |
 | Exact answers | The answer is exactly the expected sentences (order and spacing aside) |
 | Expected sources found | The file that holds the answer was retrieved |
 | Expected citations | The answer cites exactly the expected sentences, in the expected file |
 | Quotes found in source | Each quote appears word for word in the passage it cites |
 | Correct abstentions | When the documents don't say, the answer says so and cites nothing |
+
+Each document fits in one chunk, and a search returns five of the six
+(`top_k` is 5). So here, "Expected sources found" can only miss when the right
+file ranks last of six, and the extractive answerer copies its quotes straight
+from the retrieved passages. Those two measures matter for Claude and for a
+larger suite; on this one, the telling measures are the exact answers, the
+citations and the abstentions.
 
 The two failures are kept on purpose, because they show a real limit. Asked
 for a restocking fee or a phone number that the documents never mention, the
@@ -136,11 +151,17 @@ left as it is and measured. [Step 5 of LEARNING.md](LEARNING.md#step-5-evaluatio
 explains this and the rest of the design.
 
 In CI, the suite runs offline on every pull request and is compared with the
-committed baseline: a case that passed and now fails, or any measure that goes
-down, fails the check. `rag evaluate --backend claude --allow-network` (or
-`--backend agent`) runs the same questions through Claude, which makes paid
-API calls; no Claude run is recorded in the repository yet. The
-[fixture guide](src/rag_assistant/evaluation_data/v1/README.md) has the
+committed baseline: a case that passed and now fails, or a measure that counts
+more failures than before, fails the check. That run scores the offline
+pipeline only. CI has no API key and downloads no models, so bge-small, the
+cross-encoder and Claude aren't part of the scored run. Unit tests check the
+code that calls Claude and the cross-encoder, with stand-ins (a scripted API,
+a pretend model), and that a failed bge-small download is explained.
+
+`rag evaluate --backend claude --allow-network` (or
+`--backend agent --allow-network`) runs the same questions through Claude,
+which makes paid API calls; no Claude run is recorded in the repository yet.
+The [fixture guide](src/rag_assistant/evaluation_data/v1/README.md) has the
 details. This is a small development suite, not a benchmark.
 
 ## Quick start
@@ -154,27 +175,29 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[web]"
 ```
 
-**Try it in a minute, offline:** `rag serve --demo` opens a small workspace
-about a fictional company at http://127.0.0.1:8000. It needs no API key and
-downloads nothing. Ask the suggested questions, including one the documents
-can't answer, and open a citation to see its quote.
+**Try it in a minute, offline:** `rag serve --demo` starts a separate, simpler
+demo page (not the chat in the screenshot) on two short documents about a
+fictional company, and prints the address to open, http://127.0.0.1:8000. It
+needs no API key and downloads nothing. Ask the two suggested questions, one
+the documents answer with a citation and one they can't answer, and open a
+citation to see its quote.
 
-**With your own documents:**
+**With the real models, on the sample documents (or a folder of your own):**
 
 ```bash
-rag ingest data/sample                   # first run downloads the embedding model (~130 MB)
+rag ingest data/sample                   # first run downloads the embedding model (~70 MB)
+rag stats                                # how many chunks are stored
 rag search "what is cosine similarity?"  # reranked (~80 MB model, once); --no-rerank to compare
 RAG_LLM=extractive rag ask "How does Qdrant find similar vectors quickly?"   # offline, no API key
 
 export ANTHROPIC_API_KEY=sk-ant-...      # or put it in .env
 rag ask "How does Qdrant find similar vectors quickly?" -v
 rag ask --agent "Which Qdrant index do my notes describe, and what is the latest qdrant-client?" -v
-rag serve                                # the chat, on http://localhost:8000
-rag stats
+rag serve                                # the chat, on http://localhost:8000 (Ctrl+C stops it)
 ```
 
 **To work on it:** `pip install -e ".[dev]"`, then `pytest` (offline) or
-`make check` to run what CI runs.
+`make check` for the pre-commit hooks, the tests and the security scans.
 
 Settings are environment variables; see [`.env.example`](.env.example). An
 invalid value (for example `RAG_TOP_K=0`) stops the program with a message
@@ -195,7 +218,7 @@ docker compose run --rm app rag ingest /data/sample   # ingest anything you put 
 docker compose down                    # stop; the documents and models stay in volumes
 ```
 
-The first start downloads the embedding and reranking models (about 210 MB)
+The first start downloads the embedding and reranking models (about 150 MB)
 into a volume, so it takes a minute or two. The chat is published on
 127.0.0.1 only, Qdrant isn't published at all, and the app runs as an
 ordinary user with a read-only filesystem.
@@ -216,8 +239,11 @@ instead, at http://127.0.0.1:8001, without Qdrant.
 
 ## Quality and engineering standards
 
-Every pull request runs the same checks, on GitHub and (through pre-commit)
-on your machine before each commit:
+Every pull request runs these checks on GitHub (Dependabot and the release
+workflow run on their own). The first four rows also run on your machine
+before each commit, through pre-commit, and `make check` adds the tests (which
+include the comparison with the baseline) and the security scans with Bandit
+and pip-audit:
 
 | Area | What runs |
 |------|-----------|

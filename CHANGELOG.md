@@ -12,11 +12,23 @@ Docker, then evaluation and an offline demo.
 ### Added
 
 - `rag evaluate --baseline FILE` compares a run with a saved report and fails
-  only when something got worse: a case that passed now fails, or a measure's
-  rate drops. Known failures don't fail it, and a baseline from other cases,
-  documents, backend or settings is refused (exit status 2). A new CI job runs
-  the suite offline against the committed baseline on every pull request, puts
-  the table on the run page and keeps the report as an artifact.
+  only when something got worse: a case that passed now fails, or a measure
+  counts more failures than before (a wrong answer, a missed source or
+  citation, a quote not found in its source, a wrong abstention). It counts
+  failures rather than comparing rates, because the number of quotes changes
+  with the answers. Known failures don't fail it. A run that is only better
+  suggests saving it as the new baseline; one that is also worse asks you to
+  fix that first. A new CI job runs the suite offline against the committed
+  baseline on every pull request, puts the output on the run page (with the
+  reason when the run is refused, or a note when it didn't run) and keeps the
+  report as an artifact.
+- `rag evaluate` refuses everything it can before the first case runs, so a
+  mistake costs nothing even with a paid backend (exit status 2): a baseline
+  that isn't a complete report (a missing measure, a repeated case ID,
+  impossible counts), a baseline from other cases, documents, backend or
+  settings, and an `--output` that is a folder or the baseline itself. Missing
+  folders for `--output` are created first. If saving the report fails after
+  the run, the summary is still printed, then the error (exit status 2).
 - `rag evaluate` prints a summary a person can read: each measure as a
   fraction, then every failed case with its question and what came back.
 - Step 5 of LEARNING.md: why and how the answers are measured, what the two
@@ -99,7 +111,8 @@ Docker, then evaluation and an offline demo.
   `rag_assistant.retrieval.Retriever`.
 - `rag evaluate` writes the JSON report only with `--output`, and prints the
   summary instead. `python -m rag_assistant.evaluate`, which repeated
-  `rag evaluate` with slightly different options, is removed.
+  `rag evaluate` with slightly different options, is removed: it now exits
+  with status 1 and says to use `rag evaluate`.
 - Dependabot no longer proposes a new Python minor version for the Docker
   image (it proposed 3.15, which onnxruntime doesn't support yet); patch
   releases still come automatically.
@@ -118,6 +131,20 @@ Docker, then evaluation and an offline demo.
 - A connection that breaks off in the middle of a streamed answer is
   explained in one line. It used to end `rag ask` with a traceback, because
   the SDK passes that failure on as the HTTP library's error, not its own.
+- `rag evaluate` reads the case manifest and the baseline with a hard 1 MB
+  bound. It used to check the file's size first, which a pipe or a device
+  gets past.
+- The evaluation fixtures (`src/rag_assistant/evaluation_data/`) stay byte
+  for byte the same, with LF line endings, on every operating system
+  (`.gitattributes`). The questions and documents are hashed into each report,
+  so a Windows checkout with `core.autocrlf=true` changed the hashes and made
+  the committed baseline look like a different experiment.
+- The README says what the evaluation scores (the offline pipeline, not
+  bge-small, the cross-encoder or Claude), that the agent and the self-check
+  need Claude, what the demo and the screenshot show, how to run the quick
+  start from top to bottom, and the models' download sizes as fastembed lists
+  them (about 70 MB and 80 MB; also fixed in `.env.example`, the Dockerfile and
+  LEARNING.md).
 
 ## [0.2.0] - 2026-11-17
 

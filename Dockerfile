@@ -65,7 +65,7 @@ USER 10001:10001
 EXPOSE 8000
 
 # Docker asks /healthz every 30 seconds and marks the container unhealthy after
-# three failures. The first start downloads about 210 MB of models, so failures
+# three failures. The first start downloads about 150 MB of models, so failures
 # don't count for the first five minutes. The ProxyHandler({}) makes sure a proxy
 # setting in the environment can't send this local request elsewhere.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --start-interval=2s --retries=3 \
