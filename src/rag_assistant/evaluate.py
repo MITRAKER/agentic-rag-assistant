@@ -1,17 +1,15 @@
 """Reproducible synthetic evaluation; offline by default, with explicit provider opt-in.
 
-Run ``python -m rag_assistant.evaluate --output evaluation.json``. A report can
-contain genuine failures: lexical extraction is not semantic answerability.
+Run ``rag evaluate --output evaluation.json``. A report can contain genuine
+failures: lexical extraction is not semantic answerability.
+evaluation_summary.py prints the result and compares it with a saved baseline.
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
-import json
 import platform
 import re
-import sys
 from dataclasses import asdict, dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
@@ -324,30 +322,3 @@ def evaluate(
         backend,
         runner.configuration(),
     )
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cases", type=Path, help="Versioned local cases.json")
-    parser.add_argument("--corpus", type=Path, help="Local Markdown corpus directory")
-    parser.add_argument("--output", type=Path, help="Write the complete JSON report")
-    parser.add_argument(
-        "--backend", choices=("extractive", "claude", "agent"), default="extractive"
-    )
-    parser.add_argument("--allow-network", action="store_true", help="Allow paid provider requests")
-    args = parser.parse_args(argv)
-    try:
-        report = evaluate(args.cases, args.corpus, args.backend, allow_network=args.allow_network)
-        payload = json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n"
-        if args.output is not None:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(payload, encoding="utf-8")
-        sys.stdout.write(payload)
-    except (OSError, ValueError) as error:
-        sys.stderr.write(f"Evaluation failed: {error}\n")
-        return 2
-    return 0 if report.passed else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

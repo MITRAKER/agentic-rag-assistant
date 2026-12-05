@@ -307,28 +307,39 @@ def _serve_demo(host: str, port: int) -> None:
 def evaluate(
     cases: Annotated[Path | None, typer.Option(help="Path to an evaluation case manifest")] = None,
     corpus: Annotated[Path | None, typer.Option(help="Directory of evaluation documents")] = None,
-    output: Annotated[Path | None, typer.Option(help="Write the JSON report to this path")] = None,
+    output: Annotated[Path | None, typer.Option(help="Write the full JSON report here")] = None,
+    baseline: Annotated[
+        Path | None, typer.Option(help="A saved report to compare with: fail only if worse")
+    ] = None,
     backend: Annotated[str, typer.Option(help="extractive, claude, or agent")] = "extractive",
     allow_network: Annotated[bool, typer.Option(help="Allow requests to Claude")] = False,
 ) -> None:
-    """Evaluate the offline pipeline against independent expected evidence."""
+    """Score the answers on a versioned set of questions whose answers were written in advance.
+
+    Exit status: 0 when every case passes (with --baseline: when nothing got worse),
+    1 when answers fall short, 2 when the run itself couldn't be done.
+    """
     from rag_assistant.evaluate import evaluate as run_evaluation
+    from rag_assistant.evaluation_summary import load_baseline, summarize
 
     try:
         if backend not in ("extractive", "claude", "agent"):
             raise ValueError("Choose extractive, claude, or agent for --backend.")
+        # Read the baseline first: a broken one should stop the run before it costs anything.
+        saved = load_baseline(baseline) if baseline is not None else None
         report = run_evaluation(
             cases, corpus, cast("Backend", backend), allow_network=allow_network
         )
-        rendered = json.dumps(report.to_dict(), indent=2) + "\n"
-        if output is None:
-            typer.echo(rendered, nl=False)
-        else:
-            output.write_text(rendered, encoding="utf-8")
+        if output is not None:  # saved before the comparison, which can refuse the baseline
+            output.parent.mkdir(parents=True, exist_ok=True)
+            report_json = json.dumps(report.to_dict(), indent=2, sort_keys=True)
+            output.write_text(report_json + "\n", encoding="utf-8")
+        summary = summarize(report, saved)
     except (OSError, ValueError) as error:
         typer.secho(f"Could not run evaluation: {error}", fg="red", err=True)
         raise typer.Exit(2) from error
-    if not report.passed:
+    typer.echo("\n".join(summary.lines))
+    if not summary.ok:
         raise typer.Exit(1)
 
 

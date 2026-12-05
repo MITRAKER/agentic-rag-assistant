@@ -3,15 +3,16 @@ import socket
 
 import anthropic
 import pytest
+from typer.testing import CliRunner
 
 from rag_assistant.answering import Answer, Citation, Segment, Source
 from rag_assistant.answering.extractive import NOT_FOUND
+from rag_assistant.cli import app
 from rag_assistant.evaluate import (
     EvaluationCase,
     EvaluationSuite,
     Metric,
     evaluate,
-    main,
     score_answer,
 )
 from rag_assistant.evaluation_backends import EvaluationBackend, create_backend
@@ -137,17 +138,24 @@ def tiny_suite(tmp_path):
     return path, corpus
 
 
-def test_module_command_writes_complete_json_and_returns_quality_exit_codes(tmp_path, capsys):
+def test_command_writes_the_full_report_and_returns_quality_exit_codes(tmp_path):
     cases, corpus = tiny_suite(tmp_path)
-    output = tmp_path / "results" / "report.json"
-    args = ["--cases", str(cases), "--corpus", str(corpus), "--output", str(output)]
-    assert main(args) == 0
+    output = tmp_path / "results" / "report.json"  # its folder doesn't exist yet
+    args = ["evaluate", "--cases", str(cases), "--corpus", str(corpus), "--output", str(output)]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
     assert json.loads(output.read_text(encoding="utf-8"))["passed"]
-    assert json.loads(capsys.readouterr().out)["passed"]
-    assert main([]) == 1
-    assert not json.loads(capsys.readouterr().out)["passed"]
-    assert main(["--cases", str(tmp_path / "missing.json")]) == 2
-    assert "Evaluation failed" in capsys.readouterr().err
+    assert "Every case passed." in result.stdout
+    result = CliRunner().invoke(app, ["evaluate"])  # the bundled suite has two known failures
+    assert result.exit_code == 1
+    assert "2 of 12 cases failed." in result.stdout
+    assert "u02-near-topic: What is the Quillwood returns restocking fee?" in result.stdout
+    result = CliRunner().invoke(app, ["evaluate", "--cases", str(tmp_path / "missing.json")])
+    assert result.exit_code == 2
+    assert "Could not run evaluation" in result.stderr
+    result = CliRunner().invoke(app, ["evaluate", "--backend", "gpt"])
+    assert result.exit_code == 2
+    assert "Choose extractive, claude, or agent" in result.stderr
 
 
 def test_gold_is_validated_independently_before_any_execution(tmp_path):
