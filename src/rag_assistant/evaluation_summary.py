@@ -5,7 +5,13 @@ report saved earlier (the project's own is evaluation_data/v1/baseline-results.j
 and fails only when the answers got worse:
 
 * a case that passed in the baseline fails now, or
-* a measure's rate went down, even inside a case that was failing already.
+* a measure counts more failures than in the baseline (a wrong answer, a missed
+  source or citation, a quote not found in its source, a wrong abstention), even
+  inside a case that was failing already.
+
+It counts failures instead of comparing rates because one measure's total moves:
+"Quotes found in source" counts quotes, and a case that starts abstaining quotes
+less. 13/14 to 12/13 is the same one bad quote, not a regression.
 
 Failures the baseline already had don't fail the run. That is what lets CI run
 the evaluation on every pull request while known weaknesses are still open: it
@@ -13,19 +19,28 @@ stops a change that makes things worse, not one that leaves them as they were.
 
 A baseline compares only with a run of the same cases, documents, backend and
 settings. Anything else is a different experiment, so the comparison refuses it
-instead of reporting a difference the code didn't cause.
+instead of reporting a difference the code didn't cause. `rag evaluate` checks
+this before the first case runs, so a wrong baseline costs nothing.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from rag_assistant.evaluate import MAX_INPUT_BYTES, CaseResult, EvaluationReport, Metric, metrics
+from rag_assistant.evaluate import (
+    MAX_CASES,
+    CaseResult,
+    EvaluationReport,
+    Experiment,
+    Metric,
+    metrics,
+    read_limited,
+)
 
 # The measures in the order the summary lists them, with the words it uses.
 MEASURES = (
@@ -41,13 +56,20 @@ SAME_EXPERIMENT = ("suite_version", "cases_sha256", "corpus_sha256", "backend", 
 LABEL_WIDTH = 24
 COLUMN_WIDTH = 9
 MAX_SHOWN_CHARS = 90  # of a failed case's question or answer
+MAX_COUNT = 1_000_000  # far above any real suite; keeps a hostile file's numbers in range
 
 
 class SavedMetric(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
-    numerator: int
-    denominator: int
+    numerator: int = Field(ge=0, le=MAX_COUNT)
+    denominator: int = Field(ge=0, le=MAX_COUNT)
+
+    @model_validator(mode="after")
+    def within_its_total(self) -> SavedMetric:
+        if self.numerator > self.denominator:
+            raise ValueError("A measure can't pass more often than it was measured.")
+        return self
 
 
 class SavedCase(BaseModel):
@@ -67,8 +89,17 @@ class Baseline(BaseModel):
     corpus_sha256: dict[str, str]
     backend: str
     config: dict[str, Any]
-    cases: tuple[SavedCase, ...]
+    cases: tuple[SavedCase, ...] = Field(min_length=1, max_length=MAX_CASES)
     metrics: dict[str, SavedMetric]
+
+    @model_validator(mode="after")
+    def complete(self) -> Baseline:
+        # A missing measure would silently switch off its half of the comparison.
+        if any(name not in self.metrics for name, _ in MEASURES):
+            raise ValueError("A baseline needs every measure.")
+        if len({case.id for case in self.cases}) != len(self.cases):
+            raise ValueError("Case IDs must be unique.")
+        return self
 
 
 @dataclass(frozen=True)
@@ -79,12 +110,30 @@ class Summary:
 
 def load_baseline(path: Path) -> Baseline:
     """Read a report saved with `rag evaluate --output`, to compare a new run with."""
-    if path.stat().st_size > MAX_INPUT_BYTES:
-        raise ValueError("The baseline report exceeds the size limit.")
+    data = read_limited(path, "The baseline report")
     try:
-        return Baseline.model_validate_json(path.read_bytes())
+        return Baseline.model_validate_json(data)
     except ValidationError as error:
         raise ValueError(f"{path.name} is not a report saved by rag evaluate.") from error
+
+
+def check_same_experiment(experiment: Experiment, baseline: Baseline) -> None:
+    """Refuse a baseline from another experiment: its numbers differ for other reasons.
+
+    `rag evaluate` calls this before the first case runs.
+    """
+    # A JSON round trip turns the run's values into what a saved report holds.
+    current = json.loads(json.dumps(asdict(experiment)))
+    saved = baseline.model_dump()
+    differ = [name for name in SAME_EXPERIMENT if current[name] != saved[name]]
+    if not differ and set(experiment.case_ids) != {case.id for case in baseline.cases}:
+        differ.append("case IDs")
+    if differ:
+        raise ValueError(
+            "The baseline comes from a different experiment (its "
+            + ", ".join(differ)
+            + " differ), so the runs can't be compared. Save a new baseline with --output."
+        )
 
 
 def summarize(report: EvaluationReport, baseline: Baseline | None = None) -> Summary:
@@ -94,8 +143,8 @@ def summarize(report: EvaluationReport, baseline: Baseline | None = None) -> Sum
     """
     now = metrics(report.cases)
     if baseline is not None:
-        _check_same_experiment(report, baseline)
-    before = _saved_rates(baseline)
+        check_same_experiment(report.experiment, baseline)
+    before = _saved_measures(baseline)
     lines = [_headline(report), "", *_table(now, before), ""]
     failed = [case for case in report.cases if not case.passed]
     if failed:
@@ -117,22 +166,7 @@ def summarize(report: EvaluationReport, baseline: Baseline | None = None) -> Sum
     return Summary(tuple(lines), ok=not worse)
 
 
-def _check_same_experiment(report: EvaluationReport, baseline: Baseline) -> None:
-    # A JSON round trip turns the run's values into what a saved report holds.
-    current = json.loads(json.dumps(report.to_dict()))
-    saved = baseline.model_dump()
-    differ = [name for name in SAME_EXPERIMENT if current[name] != saved[name]]
-    if not differ and {case.id for case in baseline.cases} != {c.id for c in report.cases}:
-        differ.append("case IDs")
-    if differ:
-        raise ValueError(
-            "The baseline comes from a different experiment (its "
-            + ", ".join(differ)
-            + " differ), so the runs can't be compared. Save a new baseline with --output."
-        )
-
-
-def _saved_rates(baseline: Baseline | None) -> dict[str, Metric]:
+def _saved_measures(baseline: Baseline | None) -> dict[str, Metric]:
     if baseline is None:
         return {}
     saved = baseline.metrics
@@ -152,6 +186,10 @@ def _fraction(metric: Metric | None) -> str:
     if metric is None or not metric.denominator:
         return "n/a"
     return f"{metric.numerator}/{metric.denominator}"
+
+
+def _failures(metric: Metric) -> int:
+    return metric.denominator - metric.numerator
 
 
 def _table(now: dict[str, Metric], before: dict[str, Metric]) -> list[str]:
@@ -184,16 +222,20 @@ def _changes(
     now: dict[str, Metric],
     before: dict[str, Metric],
 ) -> tuple[list[str], list[str]]:
-    """What got worse and what got better than the baseline, as phrases for the reader."""
+    """What got worse and what got better than the baseline, as phrases for the reader.
+
+    A measure is compared by its count of failures, not its rate: the number of quotes
+    changes with the answers, and fewer quotes with the same bad one isn't worse.
+    """
     passed_before = {saved.id: saved.passed for saved in baseline.cases}
     worse = [f"{c.id} fails now" for c in report.cases if passed_before[c.id] and not c.passed]
     better = [f"{c.id} passes now" for c in report.cases if c.passed and not passed_before[c.id]]
     for name, label in MEASURES:
-        old, new = before.get(name), now[name]
-        if old is None or old.rate is None or new.rate is None or new.rate == old.rate:
+        old, new = before[name], now[name]
+        if _failures(new) == _failures(old):
             continue
         change = f"{label.lower()}: {_fraction(old)} to {_fraction(new)}"
-        (worse if new.rate < old.rate else better).append(change)
+        (worse if _failures(new) > _failures(old) else better).append(change)
     return worse, better
 
 
@@ -205,7 +247,11 @@ def _verdict(worse: list[str], better: list[str]) -> list[str]:
         lines.append("No regressions against the baseline.")
     if better:
         lines.append("Better than the baseline: " + "; ".join(better) + ".")
+    if better and worse:  # saving now would hide the regression in the next baseline
+        lines.append("Fix what got worse before you save a new baseline.")
+    elif better:
         lines.append(
-            "To keep the gain, save this run as the new baseline (--output) and commit it."
+            "To keep the gain, save this run as the new baseline "
+            "(rag evaluate --output, without --baseline) and commit it."
         )
     return lines

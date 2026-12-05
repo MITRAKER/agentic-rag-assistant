@@ -1,5 +1,9 @@
 import json
+import os
 import socket
+import subprocess
+import sys
+from pathlib import Path
 
 import anthropic
 import pytest
@@ -156,6 +160,32 @@ def test_command_writes_the_full_report_and_returns_quality_exit_codes(tmp_path)
     result = CliRunner().invoke(app, ["evaluate", "--backend", "gpt"])
     assert result.exit_code == 2
     assert "Choose extractive, claude, or agent" in result.stderr
+
+
+def test_the_experiment_is_known_before_the_first_case_runs():
+    # What before_run sees is exactly what the finished report describes, so a check
+    # made before the run (rag evaluate --baseline) is the same check made after it.
+    seen = []
+    report = evaluate(before_run=seen.append)
+    assert seen == [report.experiment]
+
+
+def test_the_removed_module_entry_point_fails_with_a_pointer():
+    src = Path(__file__).resolve().parents[1] / "src"
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join([str(src), os.environ.get("PYTHONPATH", "")]),
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "rag_assistant.evaluate", "--output", "report.json"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=120,
+    )
+    assert result.returncode == 1
+    assert "use rag evaluate instead" in result.stderr
 
 
 def test_gold_is_validated_independently_before_any_execution(tmp_path):
