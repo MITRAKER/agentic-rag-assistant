@@ -17,6 +17,7 @@ import json
 import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, NoReturn, cast
 
@@ -33,7 +34,9 @@ from rag_assistant.vectorstore import VectorStore, make_client
 if TYPE_CHECKING:
     from pydantic_core import ErrorDetails
 
+    from rag_assistant.evaluate import EvaluationReport, Experiment
     from rag_assistant.evaluation_backends import Backend
+    from rag_assistant.evaluation_summary import Baseline
 
 app = typer.Typer(help="Agentic RAG knowledge assistant", no_args_is_help=True)
 # The demo container publishes its port on the host's loopback interface.
@@ -307,29 +310,86 @@ def _serve_demo(host: str, port: int) -> None:
 def evaluate(
     cases: Annotated[Path | None, typer.Option(help="Path to an evaluation case manifest")] = None,
     corpus: Annotated[Path | None, typer.Option(help="Directory of evaluation documents")] = None,
-    output: Annotated[Path | None, typer.Option(help="Write the JSON report to this path")] = None,
+    output: Annotated[Path | None, typer.Option(help="Write the full JSON report here")] = None,
+    baseline: Annotated[
+        Path | None, typer.Option(help="A saved report to compare with: fail only if worse")
+    ] = None,
     backend: Annotated[str, typer.Option(help="extractive, claude, or agent")] = "extractive",
     allow_network: Annotated[bool, typer.Option(help="Allow requests to Claude")] = False,
 ) -> None:
-    """Evaluate the offline pipeline against independent expected evidence."""
+    """Score the answers on a versioned set of questions whose answers were written in advance.
+
+    Exit status: 0 when every case passes (with --baseline: when nothing got worse),
+    1 when answers fall short, 2 when the run couldn't be done or its report saved.
+    """
     from rag_assistant.evaluate import evaluate as run_evaluation
+    from rag_assistant.evaluation_summary import load_baseline, summarize
 
     try:
         if backend not in ("extractive", "claude", "agent"):
             raise ValueError("Choose extractive, claude, or agent for --backend.")
+        # Whatever can be refused is refused before the first case runs, so a wrong
+        # baseline or path costs nothing, even with a paid backend.
+        saved = load_baseline(baseline) if baseline is not None else None
+        if output is not None:
+            _check_output(output, baseline)
         report = run_evaluation(
-            cases, corpus, cast("Backend", backend), allow_network=allow_network
+            cases,
+            corpus,
+            cast("Backend", backend),
+            allow_network=allow_network,
+            before_run=partial(_before_first_case, saved=saved, output=output),
         )
-        rendered = json.dumps(report.to_dict(), indent=2) + "\n"
-        if output is None:
-            typer.echo(rendered, nl=False)
-        else:
-            output.write_text(rendered, encoding="utf-8")
     except (OSError, ValueError) as error:
         typer.secho(f"Could not run evaluation: {error}", fg="red", err=True)
         raise typer.Exit(2) from error
-    if not report.passed:
+    not_saved = _save_report(report, output) if output is not None else None
+    summary = summarize(report, saved)
+    typer.echo("\n".join(summary.lines))
+    if not_saved is not None:  # after the summary, so the run's result is still shown
+        typer.secho(f"Could not save the report: {not_saved}", fg="red", err=True)
+        raise typer.Exit(2)
+    if not summary.ok:
         raise typer.Exit(1)
+
+
+def _same_file(path: Path, other: Path) -> bool:
+    """Whether two paths name one file: spelled differently, through a link, or hard-linked."""
+    if path.resolve() == other.resolve():
+        return True
+    return path.exists() and other.exists() and path.samefile(other)
+
+
+def _check_output(output: Path, baseline: Path | None) -> None:
+    """Refuse an --output the report can't or mustn't be saved to."""
+    if baseline is not None and _same_file(output, baseline):
+        # Overwriting the baseline with a worse run would hide the regression next time.
+        raise ValueError(
+            "--output would overwrite the baseline it is compared with. Save the run to "
+            "another file, or leave out --baseline to save a new baseline."
+        )
+    if output.is_dir():
+        raise ValueError(f"--output must be a file, not a folder: {output}")
+
+
+def _before_first_case(experiment: Experiment, saved: Baseline | None, output: Path | None) -> None:
+    """The last check, once the experiment is known; then the report's folder."""
+    from rag_assistant.evaluation_summary import check_same_experiment
+
+    if saved is not None:
+        check_same_experiment(experiment, saved)
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _save_report(report: EvaluationReport, output: Path) -> OSError | None:
+    """Write the full JSON report; return the error instead of raising it."""
+    report_json = json.dumps(report.to_dict(), indent=2, sort_keys=True)
+    try:
+        output.write_text(report_json + "\n", encoding="utf-8")
+    except OSError as error:
+        return error
+    return None
 
 
 @app.command()

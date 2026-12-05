@@ -1,17 +1,16 @@
 """Reproducible synthetic evaluation; offline by default, with explicit provider opt-in.
 
-Run ``python -m rag_assistant.evaluate --output evaluation.json``. A report can
-contain genuine failures: lexical extraction is not semantic answerability.
+Run ``rag evaluate --output evaluation.json``. A report can contain genuine
+failures: lexical extraction is not semantic answerability.
+evaluation_summary.py prints the result and compares it with a saved baseline.
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
-import json
 import platform
 import re
-import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
@@ -125,6 +124,18 @@ class Metric:
 
 
 @dataclass(frozen=True)
+class Experiment:
+    """What identifies a run, all known before its first case: runs compare only if it matches."""
+
+    suite_version: str
+    cases_sha256: str
+    corpus_sha256: dict[str, str]
+    backend: str
+    config: dict[str, Any]
+    case_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class EvaluationReport:
     suite_version: str
     cases_sha256: str
@@ -138,6 +149,17 @@ class EvaluationReport:
     @property
     def passed(self) -> bool:
         return all(case.passed for case in self.cases)
+
+    @property
+    def experiment(self) -> Experiment:
+        return Experiment(
+            self.suite_version,
+            self.cases_sha256,
+            self.corpus_sha256,
+            self.backend,
+            self.backend_config,
+            tuple(case.id for case in self.cases),
+        )
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -235,10 +257,17 @@ def score_answer(case: EvaluationCase, answer: Answer) -> CaseResult:
     )
 
 
-def _read_suite(path: Path) -> EvaluationSuite:
-    if path.stat().st_size > MAX_INPUT_BYTES:
-        raise ValueError("Evaluation manifest exceeds the size limit.")
-    return EvaluationSuite.model_validate_json(path.read_bytes())
+def read_limited(path: Path, name: str) -> bytes:
+    """Read a file of at most MAX_INPUT_BYTES.
+
+    The read itself is bounded: a pipe or a device has no size for stat() to report,
+    so checking the size first wouldn't stop one.
+    """
+    with path.open("rb") as handle:
+        data = handle.read(MAX_INPUT_BYTES + 1)
+    if len(data) > MAX_INPUT_BYTES:
+        raise ValueError(f"{name} exceeds the size limit.")
+    return data
 
 
 def _corpus_files(path: Path) -> list[Path]:
@@ -289,19 +318,35 @@ def evaluate(
     backend: Backend = "extractive",
     *,
     allow_network: bool = False,
+    before_run: Callable[[Experiment], None] | None = None,
 ) -> EvaluationReport:
-    """Evaluate local fixtures; only explicit provider mode reads credentials/settings."""
+    """Evaluate local fixtures; only explicit provider mode reads credentials/settings.
+
+    before_run sees the experiment before the first case runs, and can refuse it by
+    raising: a run whose result couldn't be used then never starts, or costs anything.
+    """
     package = Path(__file__).resolve().parent
     fixtures = package / "evaluation_data" / "v1"
     manifest = cases_path if cases_path is not None else fixtures / "cases.json"
     corpus = corpus_path if corpus_path is not None else fixtures / "corpus"
-    suite = _read_suite(manifest)
+    manifest_bytes = read_limited(manifest, "Evaluation manifest")  # parsed and hashed once
+    suite = EvaluationSuite.model_validate_json(manifest_bytes)
     files = _corpus_files(corpus)
     _validate_gold(suite, files)
     if backend != "extractive" and len(suite.cases) > MAX_PROVIDER_CASES:
         raise ValueError("Provider evaluation is limited to 12 cases per invocation.")
     runner = create_backend(backend, allow_network)
     try:
+        experiment = Experiment(
+            suite.version,
+            hashlib.sha256(manifest_bytes).hexdigest(),
+            {file.name: _sha256(file) for file in files},
+            backend,
+            runner.configuration(),
+            tuple(case.id for case in suite.cases),
+        )
+        if before_run is not None:
+            before_run(experiment)
         results = tuple(_run_case(case, files, runner) for case in suite.cases)
     finally:
         runner.close()
@@ -315,39 +360,16 @@ def evaluate(
         "pydantic": version("pydantic"),
     }
     return EvaluationReport(
-        suite.version,
-        _sha256(manifest),
-        {file.name: _sha256(file) for file in files},
+        experiment.suite_version,
+        experiment.cases_sha256,
+        experiment.corpus_sha256,
         implementation,
         environment,
         results,
         backend,
-        runner.configuration(),
+        experiment.config,
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cases", type=Path, help="Versioned local cases.json")
-    parser.add_argument("--corpus", type=Path, help="Local Markdown corpus directory")
-    parser.add_argument("--output", type=Path, help="Write the complete JSON report")
-    parser.add_argument(
-        "--backend", choices=("extractive", "claude", "agent"), default="extractive"
-    )
-    parser.add_argument("--allow-network", action="store_true", help="Allow paid provider requests")
-    args = parser.parse_args(argv)
-    try:
-        report = evaluate(args.cases, args.corpus, args.backend, allow_network=args.allow_network)
-        payload = json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n"
-        if args.output is not None:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(payload, encoding="utf-8")
-        sys.stdout.write(payload)
-    except (OSError, ValueError) as error:
-        sys.stderr.write(f"Evaluation failed: {error}\n")
-        return 2
-    return 0 if report.passed else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == "__main__":  # the entry point this module had until `rag evaluate` replaced it
+    raise SystemExit("python -m rag_assistant.evaluate was removed: use rag evaluate instead.")

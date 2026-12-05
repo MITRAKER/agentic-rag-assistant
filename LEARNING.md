@@ -11,7 +11,7 @@ This file grows with the project. Each step explains **what** was built,
 | ⚙️ | [Engineering standards](#engineering-standards): CI/CD, NASA/JPL rules, security | ✅ done |
 | 3 | [The agentic layer](#step-3-the-agentic-layer): routing, reranking, self-checking | ✅ done |
 | 4 | [A chat page and Docker](#step-4-a-chat-page-and-docker): streaming, web security, containers | ✅ done |
-| 5 | Evaluation and an offline demonstration | ✅ done |
+| 5 | [Evaluation and an offline demo](#step-5-evaluation-and-an-offline-demo): measuring answers, a guard in CI | ✅ done |
 
 ---
 
@@ -100,8 +100,9 @@ Trade-offs to remember for interviews:
 
 * **Small chunks**: precise matches, but each one lacks context.
 * **Large chunks**: more context, but blurrier vectors and more tokens sent to the LLM.
-* 500 to 1000 characters with 10 to 20% overlap is a common starting point. Step 5
-  measures whether it is a good choice for *our* data.
+* 500 to 1000 characters with 10 to 20% overlap is a common starting point.
+  Whether it suits *your* data is a question for an evaluation: step 5 builds
+  one, and its exercise 3 says what a suite needs before it can answer this.
 
 Libraries such as LangChain ship a `RecursiveCharacterTextSplitter` that does
 the same thing. We wrote our own (about 50 lines) so you can see there is no
@@ -396,9 +397,10 @@ Like `Embedder` in step 1, `Answerer` is a tiny interface:
   most keywords with the question and quotes them. It can't paraphrase or
   reason, but it's free, instant, deterministic and offline.
 
-The extractive answerer is our **baseline**. In step 5 we'll measure whether
-Claude actually beats it on our questions, and by how much. Always having a
-simple baseline to beat is one of the most useful habits in ML engineering.
+The extractive answerer is our **baseline**. Step 5's evaluation runs the same
+questions through both, so you can measure whether Claude actually beats it,
+and by how much. Always having a simple baseline to beat is one of the most
+useful habits in ML engineering.
 
 ### Concept 6: Testing code that calls an LLM
 
@@ -420,7 +422,8 @@ builds and sends a real request and assembles a real stream, but nothing leaves
 your machine. That test caught a bug the fakes couldn't (see "What a final
 review found" in the engineering standards).
 
-The real API is checked by hand now, and systematically in step 5's evaluation.
+The real API is checked by hand now. Step 5's evaluation can run a fixed set
+of questions through it: a paid run you start yourself.
 
 ### Concept 7: A bug we found on the way
 
@@ -514,7 +517,7 @@ Try it:
 ```bash
 pip install -e ".[dev]"
 pre-commit install      # from now on the checks run on every `git commit`
-make check              # everything CI runs (or: pre-commit run --all-files && pytest --cov)
+make check              # hooks, tests, security scans (or: pre-commit run --all-files && pytest --cov)
 ```
 
 ### Concept 1: NASA/JPL's "Power of Ten"
@@ -1046,8 +1049,11 @@ statement by statement.
   its warning.
 
 This is the idea behind research systems like Self-RAG and Corrective RAG:
-generate, critique, retrieve again. An LLM judge can be wrong too, so step 5
-measures how often its verdicts agree with a human's.
+generate, critique, retrieve again. Notice what the check doesn't judge:
+whether the answer is right. An answer that quotes a related fact, with a
+valid citation, is "supported" and can still miss the question. And an LLM
+judge can be wrong too, so it's worth measuring how often a person judging the
+same thing agrees with its verdicts: step 5 shows how (its exercise 4).
 
 ### Concept 7: Tools turn prompt injection into actions
 
@@ -1117,8 +1123,11 @@ A scripted reply can be a function of the request, which lets the second
 reply cite the chunk that our real search tool just returned. The tests then
 check both sides of every turn: what we sent (tools, thread, tool results)
 and what we made of the replies (citations, steps, verdicts). They can't tell
-you whether Claude *chooses well*: that needs real questions and real calls,
-which is step 5.
+you whether Claude *chooses well*: that needs real questions and real calls.
+Step 5's evaluation makes real calls with `--backend agent`, but it measures
+the agent's answers on the documents only: web and PyPI are off there, so
+`search_documents` is its only tool, and the report doesn't record its steps.
+Step 5's exercise 6 shows how to measure the routing itself.
 
 ### Exercises
 
@@ -1413,7 +1422,7 @@ stage "build"                                  final stage (the image you run)
   it's mounted on, so the app can write to it.
 * **A health check.** Docker asks `/healthz` every 30 seconds and marks the
   container unhealthy after three failures. The first start downloads about
-  210 MB of models, so failures in the first five minutes don't count.
+  150 MB of models, so failures in the first five minutes don't count.
 * **`0.0.0.0` inside, `127.0.0.1` outside.** Inside the container the server
   must listen on every interface, or the published port can't reach it.
   *Which machines* can reach that port is decided when it's published.
@@ -1598,24 +1607,421 @@ thing, the way a person or an attacker would, finds what's left.
    stages, and why pin a base image by digest?"* and *"What does it take to
    run a container as non-root, with a read-only filesystem?"*
 
-### Try the offline workspace
+### What's next
 
-`rag serve --demo` seeds an isolated in-memory index from two fictional
-documents. Ask an answerable question and one whose answer is missing, then
-inspect the cited excerpt. The wheel includes the demo interface and documents.
+Step 5 stops trusting the assistant and measures it: questions whose answers
+were written by hand, a score for each part of the pipeline, and a check in CI
+that fails a change that makes the answers worse. It also adds a demo anyone
+can open in a minute, without an API key.
 
-## Step 5 — Evaluate against independent evidence
+---
 
-The fixture author records the source file and exact sentence an answerable
-case should use. The evaluator checks what the assistant retrieved, answered,
-and cited. Other questions exercise abstention, including requests for a
-detail absent from an otherwise relevant document.
+## Step 5: Evaluation and an offline demo
 
-`rag evaluate --output evaluation.json` records each case result and the
-hashes needed to compare runs. Read the near-topic failures in the
-[fixture guide](src/rag_assistant/evaluation_data/v1/README.md) to see how an
-answer can have a valid citation and still miss the question.
+**Goal:** know how good the answers are instead of hoping, find out exactly
+where they go wrong, and make sure no later change makes them worse without
+anyone noticing. And let anyone try the assistant in a minute, with nothing to
+install but the package.
 
-Use `--backend claude` or `--backend agent` with `--allow-network` to compare a
-configured Claude model on the same corpus. When a source supports a
-paraphrase that fails the literal score, record that distinction in your review.
+### What was built
+
+| File | Job |
+|------|-----|
+| `src/rag_assistant/evaluate.py` | Runs each question of a suite through the real ingestion, retrieval and answering code, with the offline stand-ins (hashing embeddings, the lexical reranker and the extractive answerer), each in its own fresh in-memory Qdrant, and scores what came back |
+| `src/rag_assistant/evaluation_data/v1/` | The suite: six two-sentence documents about a fictional company, 12 questions with their expected answers, the [fixture guide](src/rag_assistant/evaluation_data/v1/README.md), and the saved baseline |
+| `src/rag_assistant/evaluation_summary.py` | The table you read after a run, and the comparison with a baseline that fails only when something got worse |
+| `src/rag_assistant/evaluation_backends.py` | The same questions through Claude or the agent, only when you opt in, within hard limits |
+| `.github/workflows/ci.yml` (`evaluation` job) | Runs the suite offline on every pull request and compares it with the committed baseline |
+| `src/rag_assistant/demo_web.py`, `web_assets/`, `demo_data/` | `rag serve --demo`: a small workspace on two fictional documents, offline |
+
+Try it:
+
+```bash
+rag evaluate                    # the table and the failed cases; exit status 1, since two fail
+rag evaluate --baseline src/rag_assistant/evaluation_data/v1/baseline-results.json
+rag evaluate --output evaluation.json    # the full report, to read or to keep as a baseline
+rag serve --demo                # then open http://127.0.0.1:8000
+```
+
+### Concept 1: Four places an answer can go wrong
+
+A RAG answer passes through several stages, and each can fail on its own:
+
+1. **Retrieval.** The passage that holds the answer never comes back from the
+   search, so nothing after it can succeed.
+2. **The answer.** The right passage came back, but the answer picked the
+   wrong sentence from it, or added things it doesn't say.
+3. **The citation.** The answer is right, but it cites the wrong passage, or
+   "quotes" words that aren't in the passage at all.
+4. **Abstention.** The documents don't say, and the assistant answers anyway.
+
+One overall score can't tell you which of these broke. So the evaluation
+measures each one separately (concept 3), and a failed case tells you where to
+look.
+
+### Concept 2: The answer key comes first, and from a person
+
+An evaluation needs a **golden set**: questions, and what a correct answer
+must contain, decided independently of the system being tested. Here, for each
+of the eight answerable questions, a person wrote the exact sentence the
+answer should give and the file it's in:
+
+```json
+{
+  "id": "a01-returns-window",
+  "question": "What is the Quillwood returns window?",
+  "answerable": true,
+  "expected": [{"source": "returns.md", "sentence": "The Quillwood returns window is 21 calendar days."}]
+}
+```
+
+The other four questions have no answer in the documents: one is off topic,
+two ask for a detail the closest document doesn't have (a restocking fee, a
+phone number), and one runs against an empty collection.
+
+Three choices make the key trustworthy:
+
+* **A model doesn't write it or grade against it.** A model that wrote the
+  expected answers, or judged its own output, would share the blind spots of
+  the system under test. Here, no model is involved in deciding what's right.
+* **The key is checked before anything runs.** `_validate_gold` makes sure
+  every expected sentence really appears in the file it names. A typo in the
+  key would otherwise fail a perfect answer, and you'd blame the code.
+* **The documents are fictional.** No model has read about Quillwood in its
+  training, so a correct answer has to come from retrieval, not from memory.
+
+### Concept 3: Six measures, each with its own denominator
+
+| Measure | Counts | Catches |
+|---------|--------|---------|
+| `end_to_end` (Cases passed) | cases that pass every check that applies to them | anything |
+| `answer_exact_match` (Exact answers) | answerable cases whose answer is exactly the expected sentences, order and spacing aside | the wrong sentence, or extra ones |
+| `retrieval_source_recall` (Expected sources found) | expected files that were retrieved | retrieval failures |
+| `citation_support_match` (Expected citations) | answerable cases that cite exactly the expected sentences in the expected files | right answer, wrong evidence |
+| `citation_validity` (Quotes found in source) | citations whose quote appears word for word in the passage they point to | invented or garbled quotes |
+| `abstention` (Correct abstentions) | unanswerable cases where the answer says the documents don't cover it, and cites nothing | answering when it should say "I don't know" |
+
+Each measure keeps its own numerator and denominator (`Metric` in
+`evaluate.py`), so 8/8 and 2/4 stay visible instead of melting into one
+percentage. A measure with no case to apply to is "n/a", never a flattering
+100%.
+
+Notice how strict the answer check is: extra sentences fail it. An answer
+that gives the expected sentence plus two loosely related ones isn't a
+correct answer; it's a correct answer buried in noise.
+
+### Concept 4: Exact match, and when it isn't enough
+
+Exact match is the right test for the extractive answerer, because it copies
+sentences word for word: a correct answer *is* the expected sentence. It's
+cheap, deterministic and leaves no room for argument.
+
+Claude doesn't copy, it writes. "Returns are accepted for 21 days" is correct
+and fails exact match. So a run with `--backend claude` or `--backend agent` is
+marked `manual_review_required` in its report, and the summary asks you to read
+the failed cases yourself. The common alternatives, each with a cost:
+
+* **Semantic similarity** between the answer and the expected sentence: cheap,
+  but "21 days" and "30 days" look almost the same to an embedding.
+* **An LLM as the judge**: it reads like a person and scales, but it can be
+  biased (towards longer answers, or its own style) and must itself be checked
+  against human judgements before you trust its numbers.
+* **A person**: the most trustworthy, and the slowest. Fine for 12 cases.
+
+The self-check from step 3 *is* an LLM judge, used at run time, but it judges
+something narrower: whether each statement is backed by the passages it cites,
+not whether the answer is right. An answer that quotes a related fact, with a
+valid citation, is correctly "supported" and still wrong, and that's exactly
+the kind of answer u02 and u03 get from the extractive answerer (concept 5).
+How often the checker agrees with a person who judges the same thing is a
+question this suite can answer: see exercise 4.
+
+### Concept 5: Reading the two failures
+
+The baseline passes 10 of 12 cases. Here are the two it fails:
+
+```text
+u02-near-topic: What is the Quillwood returns restocking fee?
+    answered: The Quillwood returns window is 21 calendar days.
+u03-missing-attribute: What is the support desk telephone number?
+    answered: The support desk opens at 09:00 UTC. The priority support channel is email.
+```
+
+The citations are valid: each quote really is in its document. The answers
+are still wrong, because they answer a different question. The extractive
+answerer keeps up to three sentences that share a keyword with the question,
+those sharing the most first ("Quillwood", "returns"; "support", "desk"), and
+has no idea whether a sentence answers *this* question. Only when no sentence
+shares a keyword does it say the passages don't answer.
+
+It's tempting to fix this with a rule: say "I don't know" unless every
+important word of the question appears in the answer, so "restocking" and
+"telephone" would trigger it. Try that rule on a case that passes today:
+"Which payment methods are accepted?" is answered correctly by "Payment
+methods include bank transfer and credit card.", which doesn't contain
+"accepted". The rule would break a correct answer to fix a wrong one.
+
+Every rule like that is tuned to 12 questions you've already seen. That's
+**overfitting to the development set**, and it's how evaluation numbers go up
+while the product doesn't get better (Goodhart's law: when a measure becomes
+a target, it stops being a good measure). Two honest ways forward:
+
+* use something that understands the question: the Claude backends, measured
+  on the same suite;
+* if you do change the offline rule, measure it on new questions written
+  *after* the change and used only once: a **held-out test set**.
+
+So the failures stay, and stay visible. They document a real limit of
+lexical extraction, and the baseline (concept 7) makes sure they're known,
+not forgotten.
+
+### Concept 6: A run you can repeat exactly
+
+Two runs of the same code on the same suite produce identical reports (a test
+checks it). That takes deliberate choices:
+
+* **A fresh store for each case.** Every case gets its own in-memory Qdrant,
+  so nothing one case ingests can help or hurt another.
+* **Nothing random and nothing downloaded.** Hashing embeddings (a fixed hash,
+  blake2b, not Python's randomised `hash()`), the lexical reranker and the
+  extractive answerer. The settings are fixed in code and recorded in the
+  report's `config`, and environment variables can't change them.
+* **No timestamps or machine paths** in the report, so two reports differ only
+  where the results differ.
+* **Hashes of the inputs.** The report records SHA-256 hashes of the
+  questions, of each document and of every source file in the package, plus
+  the Python and library versions. A number without the inputs that produced
+  it is just a number.
+* **The same bytes on every system.** Those hashes are of the files' bytes,
+  so `.gitattributes` keeps the fixtures in `evaluation_data/` byte for byte,
+  with LF line endings, on every operating system. Without it, a Windows
+  checkout with `core.autocrlf=true` would turn every line ending into CRLF,
+  change the hashes, and make the committed baseline look like a different
+  experiment.
+* **A versioned suite.** The questions are `synthetic-v1`. Changing them would
+  make a new version, not silently change what old numbers mean.
+
+The runner also has hard limits, in the spirit of Power of Ten rules 2 and 3:
+at most 100 cases, 100 documents and 1 MB per file, and at most 12 cases per
+paid run. The questions and the baseline are read with a hard 1 MB bound
+instead of a size check first: a pipe or a device has no size for the file
+system to report, so only a bounded read stops one.
+
+### Concept 7: A baseline turns the evaluation into a guard
+
+Without a baseline, `rag evaluate` exits with 1 when any case fails. That's
+right for a person reading the result, but useless in CI: two cases fail on
+purpose, so the check would always be red, and a check that's always red gets
+ignored.
+
+With `--baseline`, the run is compared with a saved report, and it fails only
+when something got worse:
+
+* a case that passed in the baseline fails now, or
+* any measure counts more failures than in the baseline, even inside a case
+  that was failing already.
+
+A measure's failures are its denominator minus its numerator: a wrong exact
+answer, a missed expected source, a missing expected citation, a quote not
+found in its source, a wrong abstention. Why count failures instead of
+comparing rates? For five of the six measures the suite fixes the
+denominator, so more failures and a lower rate are the same thing. "Quotes
+found in source" counts quotes, and how many there are depends on the
+answers. Say one case starts abstaining, so its quote disappears, while the
+same single bad quote stays elsewhere: 13/14 becomes 12/13. Nothing got
+worse, but the rate fell from 93% to 92%, and a rule on rates would fail the
+run. Counted as failures, it's one before and one after: no change. A measure
+with fewer failures is reported as better.
+
+Here is a real run, after deleting the two lines of the extractive answerer
+that skip Markdown headings (exercise 1). It looks like a harmless
+simplification, but a heading now counts as a sentence: the answers to a01,
+a05, a06, a07, u02 and u03, whose questions share a word with a heading, now
+start with one, while a02, a03, a04 and a08 still pass:
+
+```text
+  Measure                       Now   Baseline
+  Cases passed                 6/12      10/12
+  Exact answers                 4/8        8/8
+  Expected sources found        8/8        8/8
+  Expected citations            4/8        8/8
+  Quotes found in source      21/21      14/14
+  Correct abstentions           2/4        2/4
+
+Failed cases:
+  a01-returns-window: What is the Quillwood returns window?
+      answered: # Fictional Returns Policy The Quillwood returns window is 21 calendar days.
+  ...
+
+Worse than the baseline: a01-returns-window fails now; a05-parcel-terms fails now;
+a06-support-terms fails now; a07-audit-retention fails now; cases passed: 10/12 to 6/12;
+exact answers: 8/8 to 4/8; expected citations: 8/8 to 4/8.
+```
+
+`pytest` fails too: `test_skips_headings` checks exactly those two lines, and
+the demo's and the evaluation's own tests fail with it. A test tells you that a
+behaviour broke; the evaluation shows how much worse whole answers got, and in
+which cases.
+
+A few details make the comparison trustworthy:
+
+* **Only like with like.** The baseline must come from the same questions,
+  documents, backend and settings. Otherwise the command stops with exit
+  status 2, because the difference would come from the experiment, not from
+  the code. The code's own hash is left out on purpose: the code is what
+  you're testing.
+* **A baseline must be complete.** A file that isn't a report saved by
+  `rag evaluate` is refused, and so is one that lacks any of the six measures,
+  repeats a case ID or has impossible counts (more passes than its total, for
+  example). A baseline without a measure can't be compared on that measure,
+  so accepting it would silently switch off that part of the guard.
+* **Refusals cost nothing.** Everything that can be refused is refused before
+  the first case runs: a broken baseline, a baseline from another experiment,
+  and an `--output` that is a folder or the baseline itself. With a paid
+  backend, a wrong baseline or path then costs nothing. After the run, the
+  report is written before the comparison; if writing fails anyway (a full
+  disk, say), you still get the summary, then the error, with exit status 2.
+* **Improvements are reviewed too.** When a change only makes things better,
+  the summary says so and suggests saving the run as the new baseline, with
+  `rag evaluate --output src/rag_assistant/evaluation_data/v1/baseline-results.json`
+  and without `--baseline`. Commit it in the same pull request: the reviewer
+  then sees the evidence (the diff of `baseline-results.json`) next to the
+  change that produced it. When a run is better in one place and worse in
+  another, the summary lists both and asks you to fix what got worse first,
+  because saving that run would write the regression into the baseline, where
+  the next comparison can't see it. For the same reason, `--output` can't be
+  the baseline you compare with: the report is written before the comparison,
+  so a worse run would still fail, but it would also overwrite the baseline,
+  and the next run would be compared with the worse one.
+
+This is the **golden file** pattern, and CI runs it on every pull request:
+
+```yaml
+- name: Run the evaluation and compare it with the committed baseline
+  # Offline and deterministic: hashing embeddings, extractive answers, no API key.
+  # It fails only when something got worse than the baseline (LEARNING.md, step 5).
+  # 2>&1 sends an error (exit 2) to the run summary too, not only to the log.
+  shell: bash  # with pipefail, so the evaluation's exit status isn't lost in the pipe
+  run: |
+    rag evaluate \
+      --baseline src/rag_assistant/evaluation_data/v1/baseline-results.json \
+      --output "$RUNNER_TEMP/evaluation.json" 2>&1 | tee "$RUNNER_TEMP/evaluation.txt"
+```
+
+The `shell: bash` line matters. GitHub runs a step without it as `bash -e`,
+where a pipe's exit status is the *last* command's, so `tee` would report
+success for a failed evaluation. With `shell: bash`, GitHub adds
+`-o pipefail`, and the step fails if any command in the pipe fails. `2>&1`
+sends the command's error output into the pipe as well, so when a run is
+refused (exit status 2), the reason reaches the summary, not only the log. The
+job then adds the output to the run's summary page (or "The evaluation did not
+run." when the step never ran) and keeps the full report as an artifact for 14
+days.
+
+### Concept 8: Paid evaluations, only when you ask
+
+`--backend claude` sends the same questions through the pipeline with Claude
+answering; `--backend agent` lets the agent choose its own searches. Both cost
+money and reach the network, so they're fenced in:
+
+* nothing happens without `--allow-network`, and the API key and settings are
+  read only then;
+* at most 12 cases per run, checked before any client is created;
+* a wrong baseline or `--output` is refused before the first case runs
+  (concept 7), so a mistake costs nothing;
+* a 30-second timeout, no retries and at most 2,048 output tokens per request;
+* the agent may only search the documents (no web, no PyPI), with smaller
+  budgets than usual: 4 replies and 2 uses of each tool per attempt, one
+  revision;
+* an API error becomes a failed case in the report, with its usage unknown,
+  instead of ending the run.
+
+The report records the tokens of each case. The repository has no Claude run
+recorded yet: it's a paid run you start with your own key, then review by hand
+(concept 4).
+
+### Concept 9: A demo that needs nothing
+
+`rag serve --demo` starts a small workspace about the fictional Quillwood
+company and prints its address, http://127.0.0.1:8000. It's isolated from
+everything you've set up:
+
+* `demo_settings()` builds its settings in code, so your `.env`, your API key
+  and your collection are never read;
+* the index lives in memory and is filled from two documents that ship inside
+  the package (`demo_data/`), with hashing embeddings, the lexical reranker
+  and extractive answers.
+
+It suggests two questions: one the documents answer, and one they don't
+(cancellations). Seeing the assistant say "the passages don't answer this" is
+half the point.
+
+The demo is its own small server, built on Python's standard library
+(`http.server`), with its own page in `web_assets/`. It answers only to
+`localhost`, `127.0.0.1` and `::1` (against DNS rebinding), accepts only JSON
+bodies up to 32 KB, and sends a Content-Security-Policy. It handles one
+request at a time, which is fine on your own machine. In Docker,
+`docker compose --profile demo up --build --wait demo` publishes it on
+127.0.0.1:8001, without Qdrant.
+
+### Exercises
+
+1. **Watch the guard work.** In `answering/extractive.py`, delete the two
+   lines in `find_candidates` that skip Markdown headings. Run
+   `rag evaluate --baseline src/rag_assistant/evaluation_data/v1/baseline-results.json`
+   and `pytest`. Which cases fail, and why? Why doesn't "Quotes found in source"
+   count as worse, although its numbers changed? Put the lines back.
+2. **Add a case.** Copy the suite to a scratch folder, add a question that
+   needs two documents, and run it with `--cases` and `--corpus`. Then try the
+   committed baseline against your copy: why is it refused, and which hash
+   changed?
+3. **How high did it rank?** Add a measure for the rank of the expected source
+   among the retrieved ones (mean reciprocal rank: 1 for first place, 1/2 for
+   second, and so on). Why is it 1.0 on this suite, and what would a suite
+   need for it to tell you something (more documents, near-duplicate passages
+   that compete for the top spot)? That's also how you'd test the chunk size
+   from step 1 for real.
+4. **Judge the judge.** With your own API key, run
+   `rag evaluate --backend agent --allow-network --output agent.json`. For
+   each case, judge what the checker judges: is every statement backed by the
+   quotes it cites (`citations` in the report)? Then compare with
+   `checker_verdict`. How often does the self-check agree with you? This is
+   the measurement step 3 asked for. Whether the answer is *right* is a
+   separate measure: exact match, then your own review of the failed cases
+   (concept 4). Can you find an answer that is supported and still wrong?
+5. **Does Claude beat the extractive answerer?** Save a run of each with
+   `--output` (`rag evaluate --output extractive.json`, then
+   `rag evaluate --backend claude --allow-network --output claude.json`) and
+   compare the two tables side by side: the abstentions (u02, u03) and the
+   exact answers. `--baseline` can't do this for you: it compares runs of the
+   same experiment only, and another backend is another experiment. Which of
+   Claude's failures are real, and which are correct paraphrases that exact
+   match rejects?
+6. **Measure the routing.** `--backend agent` measures answers, not the
+   agent's choice of tools: web and PyPI are off, so `search_documents` is its
+   only tool, and the report doesn't keep its steps. Record each case's steps
+   (`Answer.steps`) in the report (`score_answer` in `evaluate.py`), turn PyPI
+   and the web on for the agent (`evaluation_backends.py`; each web search is
+   billed), and add questions that need them, each with the tool it should
+   call. How often does the agent pick the right one? Why can't these
+   questions have exact expected sentences?
+7. **One chat for both.** The demo has its own server and page. Make
+   `rag serve --demo` start the step 4 chat instead: build an `Assistant` from
+   `demo_settings()` and give it to `create_app()`. What do you gain (one page
+   to maintain, streaming, the same defences), and what would you need to
+   change in the tests?
+8. **Interview questions to practise:** *"How do you evaluate a RAG system?"*,
+   *"Why not let an LLM grade the answers?"*, *"Your evaluation says 10 of 12.
+   Is the system 83% accurate?"* (no: a 12-question development suite with
+   chosen hard cases is a diagnostic and a guard, not an estimate of accuracy),
+   *"What's the difference between a development set and a test set, and why
+   does it matter?"* and *"How do you stop a change that makes answers worse
+   from reaching main?"*
+
+### Where to go from here
+
+All five steps are done. The natural next steps are a harder suite (more
+documents, passages that compete, questions that need two sources) run with
+the real embedding model and the cross-encoder, so the numbers say how much
+each part of retrieval helps; recorded Claude runs with their cost per
+question; and the self-check's agreement with a person, measured.
