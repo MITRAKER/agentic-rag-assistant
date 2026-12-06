@@ -1,17 +1,22 @@
 import json
+import os
 import socket
+import subprocess
+import sys
+from pathlib import Path
 
 import anthropic
 import pytest
+from typer.testing import CliRunner
 
 from rag_assistant.answering import Answer, Citation, Segment, Source
 from rag_assistant.answering.extractive import NOT_FOUND
+from rag_assistant.cli import app
 from rag_assistant.evaluate import (
     EvaluationCase,
     EvaluationSuite,
     Metric,
     evaluate,
-    main,
     score_answer,
 )
 from rag_assistant.evaluation_backends import EvaluationBackend, create_backend
@@ -137,17 +142,50 @@ def tiny_suite(tmp_path):
     return path, corpus
 
 
-def test_module_command_writes_complete_json_and_returns_quality_exit_codes(tmp_path, capsys):
+def test_command_writes_the_full_report_and_returns_quality_exit_codes(tmp_path):
     cases, corpus = tiny_suite(tmp_path)
-    output = tmp_path / "results" / "report.json"
-    args = ["--cases", str(cases), "--corpus", str(corpus), "--output", str(output)]
-    assert main(args) == 0
+    output = tmp_path / "results" / "report.json"  # its folder doesn't exist yet
+    args = ["evaluate", "--cases", str(cases), "--corpus", str(corpus), "--output", str(output)]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
     assert json.loads(output.read_text(encoding="utf-8"))["passed"]
-    assert json.loads(capsys.readouterr().out)["passed"]
-    assert main([]) == 1
-    assert not json.loads(capsys.readouterr().out)["passed"]
-    assert main(["--cases", str(tmp_path / "missing.json")]) == 2
-    assert "Evaluation failed" in capsys.readouterr().err
+    assert "Every case passed." in result.stdout
+    result = CliRunner().invoke(app, ["evaluate"])  # the bundled suite has two known failures
+    assert result.exit_code == 1
+    assert "2 of 12 cases failed." in result.stdout
+    assert "u02-near-topic: What is the Quillwood returns restocking fee?" in result.stdout
+    result = CliRunner().invoke(app, ["evaluate", "--cases", str(tmp_path / "missing.json")])
+    assert result.exit_code == 2
+    assert "Could not run evaluation" in result.stderr
+    result = CliRunner().invoke(app, ["evaluate", "--backend", "gpt"])
+    assert result.exit_code == 2
+    assert "Choose extractive, claude, or agent" in result.stderr
+
+
+def test_the_experiment_is_known_before_the_first_case_runs():
+    # What before_run sees is exactly what the finished report describes, so a check
+    # made before the run (rag evaluate --baseline) is the same check made after it.
+    seen = []
+    report = evaluate(before_run=seen.append)
+    assert seen == [report.experiment]
+
+
+def test_the_removed_module_entry_point_fails_with_a_pointer():
+    src = Path(__file__).resolve().parents[1] / "src"
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join([str(src), os.environ.get("PYTHONPATH", "")]),
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "rag_assistant.evaluate", "--output", "report.json"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=120,
+    )
+    assert result.returncode == 1
+    assert "use rag evaluate instead" in result.stderr
 
 
 def test_gold_is_validated_independently_before_any_execution(tmp_path):
@@ -194,6 +232,15 @@ def test_duplicate_ids_empty_corpus_and_ambiguous_basenames_are_rejected(tmp_pat
     nested.mkdir()
     (nested / "returns.md").write_text(SENTENCE, encoding="utf-8")
     with pytest.raises(ValueError, match="basenames"):
+        evaluate(cases, corpus)
+
+
+def test_corpus_documents_must_be_regular_files(tmp_path):
+    # A pipe or a device reports no size, so the size limit couldn't stop one; a folder
+    # named like a document is refused by the same check.
+    cases, corpus = tiny_suite(tmp_path)
+    (corpus / "folder.md").mkdir()
+    with pytest.raises(ValueError, match="regular files"):
         evaluate(cases, corpus)
 
 

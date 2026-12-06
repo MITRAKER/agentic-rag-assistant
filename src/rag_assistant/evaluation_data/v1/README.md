@@ -11,7 +11,7 @@ receipt is retained separately; manifest hashes identify the exact case set.
 Run from an installed checkout:
 
 ```bash
-python -m rag_assistant.evaluate --output artifacts/offline-evaluation.json
+rag evaluate --output artifacts/offline-evaluation.json
 ```
 
 Optional `--cases cases.json --corpus path/to/markdown` selects a local suite.
@@ -55,14 +55,57 @@ Scripted agent tests (tool limits, native citation parsing and checker/revision
 control flow) remain a separate test suite. Neither those tests nor this offline
 baseline measures live Claude tool choice, semantic quality or hallucination rates.
 
+## The baseline in CI
+
+`baseline-results.json` is the report of the finalized development run above.
+`rag evaluate --baseline src/rag_assistant/evaluation_data/v1/baseline-results.json`
+compares a new run with it and exits with **1** only when something got worse:
+a case that passed in the baseline fails, or a measure counts more failures
+than in the baseline. A measure's failures are its denominator minus its
+numerator. Failures are compared rather than rates because the number of
+quotes changes with the answers: 13/14 to 12/13 is the same single bad quote,
+not a regression. Failures the baseline already has, such as the two above,
+don't fail it, so CI runs this comparison on every pull request.
+
+Before the first case runs, the command refuses, with exit status **2**:
+
+- a baseline that isn't a complete report saved by `rag evaluate`, including
+  one lacking any of the six measures, repeating a case ID or holding
+  impossible counts (negative, over 1,000,000, or more passes than its total);
+- a baseline made from other cases, documents, backend or settings, because
+  the difference would not come from the code;
+- an `--output` that is a folder, the baseline itself, or in a place that
+  can't be written.
+
+A wrong baseline or path therefore costs nothing, even with a provider backend.
+
+When a change improves the results, save a new baseline without `--baseline`
+and commit it in the same pull request, so the reviewer sees the evidence next
+to the change:
+
+```bash
+rag evaluate --output src/rag_assistant/evaluation_data/v1/baseline-results.json
+```
+
+The command refuses an `--output` equal to the `--baseline` it compares with,
+because the report is written before the comparison: a worse run would replace
+the baseline and hide its regression from the next comparison. When a run is
+better in one place and worse in another, fix what got worse before you save.
+
+The manifest and the corpus are hashed byte for byte into every report, so
+`.gitattributes` keeps the files under `evaluation_data/` byte for byte, with
+LF line endings, on every operating system. Otherwise a Windows checkout with
+`core.autocrlf=true` would change the hashes and make the committed baseline
+look like a different experiment.
+
 ## Optional provider comparison
 
 These commands can spend API credits and require an explicit `ANTHROPIC_API_KEY`
 in the environment or application `.env` file. They are never invoked by default:
 
 ```bash
-python -m rag_assistant.evaluate --backend claude --allow-network --output artifacts/claude.json
-python -m rag_assistant.evaluate --backend agent --allow-network --output artifacts/agent.json
+rag evaluate --backend claude --allow-network --output artifacts/claude.json
+rag evaluate --backend agent --allow-network --output artifacts/agent.json
 ```
 
 Provider mode uses the **same corpus, questions, expected facts, hashing embeddings
