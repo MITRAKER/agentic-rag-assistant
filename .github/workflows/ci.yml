@@ -136,6 +136,48 @@ jobs:
           path: dist/
           retention-days: 14
 
+  evaluation:
+    name: Evaluate the answers against the baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.DEFAULT_PYTHON }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the project
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Run the evaluation and compare it with the committed baseline
+        # Offline and deterministic: hashing embeddings, extractive answers, no API key.
+        # It fails only when something got worse than the baseline (LEARNING.md, step 5).
+        # 2>&1 sends an error (exit 2) to the run summary too, not only to the log.
+        shell: bash  # with pipefail, so the evaluation's exit status isn't lost in the pipe
+        run: |
+          rag evaluate \
+            --baseline src/rag_assistant/evaluation_data/v1/baseline-results.json \
+            --output "$RUNNER_TEMP/evaluation.json" 2>&1 | tee "$RUNNER_TEMP/evaluation.txt"
+      - name: Add the results to the run summary
+        if: always()
+        run: |
+          {
+            echo "### Evaluation"
+            echo '```'
+            cat "$RUNNER_TEMP/evaluation.txt" 2>/dev/null || echo "The evaluation did not run."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: evaluation
+          path: ${{ runner.temp }}/evaluation.json
+          retention-days: 14
+
   docker:
     name: Build and smoke-test the Docker image
     runs-on: ubuntu-latest
@@ -183,7 +225,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [quality, test, security, build, docker]
+    needs: [quality, test, security, build, evaluation, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

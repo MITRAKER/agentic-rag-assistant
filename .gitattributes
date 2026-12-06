@@ -1,0 +1,5 @@
+# The evaluation's fixtures are hashed byte for byte: their hashes identify the
+# experiment a saved baseline belongs to (LEARNING.md, step 5). Keep their line
+# endings as committed (LF) on every system, so a checkout with core.autocrlf
+# (Git for Windows) doesn't change the bytes and make the baseline look foreign.
+src/rag_assistant/evaluation_data/** text eol=lf

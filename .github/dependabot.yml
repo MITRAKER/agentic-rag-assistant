@@ -34,6 +34,12 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    ignore:
+      # Patch releases (3.13.x) come automatically. A new Python version is a
+      # change to make on purpose, together with DEFAULT_PYTHON in ci.yml, once
+      # every compiled dependency (onnxruntime, for one) publishes wheels for it.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "build(deps)"
 
