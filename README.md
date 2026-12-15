@@ -32,6 +32,9 @@ alone keeps the real embedding model and the cross-encoder.</sub>
 > 📚 **Learning this?** [`LEARNING.md`](LEARNING.md) explains how every part was
 > built, step by step: what, why, the concepts behind it, and exercises.
 
+> **Why it's built this way:** [the story behind the build](#the-story-behind-the-build)
+> covers the thinking, the tools I chose and the ones I passed on, and what I learned.
+
 ## Highlights
 
 - **Answers you can check.** The retrieved passages go to Claude with native
@@ -303,6 +306,86 @@ compose.yaml           the chat next to a Qdrant server, and the demo
 ## Tech stack
 
 Python · Claude API (Claude Opus 5.5 with native citations, tool runner, message threads, web search and fetch; Claude Haiku 5.5 with structured outputs for the self-check) · Qdrant · fastembed (BAAI/bge-small-en-v1.5 embeddings, ms-marco-MiniLM cross-encoder) · httpx2 · pypdf · BeautifulSoup · Typer · pydantic-settings · FastAPI · Uvicorn · server-sent events · Docker · Docker Compose · pytest · ruff · mypy · hadolint · GitHub Actions · CodeQL
+
+## The story behind the build
+
+### Why I built it
+
+A language model answers from memory, and memory is frozen at training time,
+knows nothing about your documents, and sometimes invents things with full
+confidence. I wanted an assistant whose every statement I could check: it
+should quote the exact sentence it relied on, say when my documents don't
+answer, and run on my own machine without sending my documents anywhere I
+didn't choose.
+
+### How I thought about it
+
+I built it in five steps, each with a lesson in [LEARNING.md](LEARNING.md):
+ingestion, answers with citations, the engineering standards, the agent
+layer, the chat page and Docker, and finally evaluation and an offline demo.
+
+Three ideas guided it. **Start with a workflow, add an agent only where it
+earns its place**: `rag ask` retrieves and answers in one predictable request;
+the agent mode, where Claude chooses where to look, is for questions that need
+it. **Limits the model can't argue with**: the prompt asks for restraint, the
+code enforces it. **Measure before you claim**: twelve hand-written questions
+with known answers guard every pull request.
+
+### The tools I chose, and the ones I didn't
+
+| Need | I chose | I passed on | Why |
+|---|---|---|---|
+| Citations | Claude's native citations (`search_result` blocks, one sentence per text block) | Asking the model to write `[2]` after each claim | Prompt-based citations can point at the wrong chunk or "quote" a sentence that isn't there. Native citations point to the exact sentence it came from |
+| Embeddings | `bge-small-en-v1.5` through fastembed, on the CPU | Hosted embedding APIs | Free, no API key, ranks well for its size, and the documents never leave the machine. An `Embedder` protocol makes swapping in another model one new class |
+| Vector store | Qdrant, embedded by default, server mode in Docker | | The same Python API in both modes, so it works right after `pip install` and scales to a real server with one setting |
+| Retrieval | Two stages: vector search for 20 candidates, a local cross-encoder keeps the best 5 | Vector search alone | A bi-encoder scales but never sees the question and the passage together. A cross-encoder does, and is too slow to run on everything, so it reranks a short list |
+| Agent loop | The Claude SDK's tool runner with hard budgets (8 replies, 4 uses per tool, 1 revision) | A loop with no bound | A model-controlled loop still has to end (Power of Ten rule 2). An exhausted budget returns an error the model can read and recover from |
+| Checking answers | A second, smaller model (Claude Haiku) with structured outputs, statement by statement | Trusting citations alone | A citation proves the passage exists, not that it says what the answer claims. A model that didn't write the answer has no stake in defending it |
+| No API key? | An extractive answerer and hashing embeddings, offline | Requiring a key | Anyone can run the whole thing, and every test runs offline in about 20 seconds |
+| The chat | FastAPI with Server-Sent Events, and a page of one HTML file, one script and one stylesheet | A frontend framework and a build step | Every step streams as it happens, and a server on localhost still has to defend against any web page you open |
+
+### Trade-offs I accepted
+
+- **The offline answerer fails two of twelve questions, and I left it that
+  way.** It picks sentences that share keywords with the question, so it can
+  cite a real sentence that answers a different question. A rule like "say I
+  don't know unless every important word appears" would fix those two and
+  break cases that pass today. The baseline records the failures honestly.
+- **Agent mode costs more and varies more.** That is why plain retrieval is
+  the default and the agent is opt-in.
+- **Paid evaluations run only when I ask.** CI checks the offline pipeline
+  against its saved baseline on every pull request, for free.
+
+### What I learned
+
+- **You are responsible for what your dependencies do.** Running the image on
+  a read-only filesystem surfaced a warning nobody asked for: onnxruntime was
+  writing a telemetry device ID on every command, even `rag --help`. One line
+  now turns it off, and the Qdrant server's telemetry is off in `compose.yaml`.
+  A read-only filesystem turns writes nobody knew about into errors you can
+  see.
+- **Tools turn prompt injection into actions.** Tool results reach Claude
+  framed as data, and web fetch may open only links that came from me or a
+  web search, never links planted in a document.
+- **Sometimes the best model call is no call.** When nothing is retrieved,
+  the answer is "I couldn't find anything", without asking the model.
+
+### Skills this project shows
+
+**Hard skills:** retrieval-augmented generation end to end (loading,
+chunking, embeddings, HNSW vector search, cross-encoder reranking), the
+Claude API (citations, tool use, structured outputs, web search and fetch),
+agent design with enforced budgets, LLM evaluation with a CI baseline, Qdrant,
+FastAPI and Server-Sent Events, web security for local servers (CSRF, DNS
+rebinding, CSP), Docker and Compose, Python with mypy `--strict`, 98% branch
+coverage, CodeQL and Bandit.
+
+**Soft skills:** privacy by default, choosing the boring option (a workflow)
+before the exciting one (an agent), honest reporting of known failures, and
+following a stray warning until I understood it.
+
+I built this with Claude Code as a pair programmer. I set the direction, made
+the design calls, reviewed every change and held it to the checks above.
 
 ## Contributing and security
 
